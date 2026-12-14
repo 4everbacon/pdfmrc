@@ -12,6 +12,7 @@ from typing import Callable
 
 from .devices import DeviceEditor, FindDialog
 from .i18n import _
+from .preview import PreviewDialog
 from .scanner import (AUTO_TURN, INTENTS, MODES, PAPERS, Config, Device, ScanError, Scanner, ScannerCaps, ScanResult,
                       ScanSettings, load_config, region, save_config, usual_feed)
 
@@ -128,11 +129,15 @@ class ScanDialog:
         self.squeeze = tk.BooleanVar(value=window.get("squeeze", True))
         self.squeeze_box = ttk.Checkbutton(box, text=_("Одразу стиснути після сканування"), variable=self.squeeze)
         self.squeeze_box.grid(row=14, column=0, columnspan=2, sticky="w", pady=3)
+        self.preview = tk.BooleanVar(value=window.get("preview", True))
+        self.preview_box = ttk.Checkbutton(box, text=_("Переглянути сторінки перед збереженням (порядок, поворот)"),
+                                           variable=self.preview)
+        self.preview_box.grid(row=15, column=0, columnspan=2, sticky="w", pady=3)
 
         self.status = ttk.Label(box, text="", wraplength=430, justify="left")
-        self.status.grid(row=15, column=0, columnspan=2, sticky="ew", pady=(8, 4))
+        self.status.grid(row=16, column=0, columnspan=2, sticky="ew", pady=(8, 4))
         foot = ttk.Frame(box)
-        foot.grid(row=16, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        foot.grid(row=17, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         foot.columnconfigure(0, weight=1)
         self.bar = ttk.Progressbar(foot)
         self.bar.grid(row=0, column=0, sticky="ew", padx=(0, 10))
@@ -355,7 +360,7 @@ class ScanDialog:
     def lock(self, busy: bool) -> None:
         self.busy = busy
         state = "disabled" if busy else "normal"
-        for w in (self.connect_btn, self.name, self.folder_btn, self.squeeze_box, *self.device_btns):
+        for w in (self.connect_btn, self.name, self.folder_btn, self.squeeze_box, self.preview_box, *self.device_btns):
             w.configure(state=state)
         self.device_box.configure(state="disabled" if busy else "readonly")
         if not self.config.devices:
@@ -383,7 +388,8 @@ class ScanDialog:
         settings, output = self.settings(), free_path(self.folder, stem)
         self.feeds[settings.paper] = (settings.landscape, settings.rotate)
         self.config.settings[self.config.current] = settings
-        self.config.window.update({"folder": str(self.folder), "squeeze": self.squeeze.get(), "feeds": self.feeds})
+        self.config.window.update({"folder": str(self.folder), "squeeze": self.squeeze.get(), "feeds": self.feeds,
+                                   "preview": self.preview.get()})
         self.remember()     # незбережені налаштування не привід не сканувати
         self.saved = settings
         self.stop.clear()
@@ -439,10 +445,17 @@ class ScanDialog:
         self.win.after(100, self.poll)
 
     def finish(self, result: ScanResult) -> bool:
-        """Передає скан головному вікну. Після попередження лишається відкритим, стискати не поспішає."""
+        """Передає скан головному вікну, за бажанням спершу показавши сторінки.
+
+        Після попередження вікно лишається відкритим, а стискати не поспішаємо.
+        """
         self.lock(False)
         self.run_btn.configure(text=_("Сканувати"), state="normal")
-        self.on_done(result.path, self.squeeze.get() and not result.warning)
+        squeeze, on_done = self.squeeze.get() and not result.warning, self.on_done
+        if self.preview.get():
+            PreviewDialog(self.win.master, result.path, lambda path: on_done(path, squeeze))
+        else:
+            on_done(result.path, squeeze)
         if result.warning:
             self.say(f"{result.path.name}: {result.warning}")
             return False
