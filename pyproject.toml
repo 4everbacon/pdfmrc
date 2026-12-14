@@ -1,13 +1,24 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "pdfmrc"
-version = "0.1.0"
-description = "Стискання сканованих PDF методом MRC"
+dynamic = ["version"]
+description = "Compress scanned PDFs with MRC and scan from network MFPs over eSCL"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+authors = [{ name = "4everbacon" }]
+keywords = ["pdf", "mrc", "compression", "scanner", "escl", "airscan"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: Microsoft :: Windows",
+    "Environment :: Win32 (MS Windows)",
+    "Topic :: Multimedia :: Graphics :: Capture :: Scanners",
+]
+
 dependencies = [
     "PyMuPDF>=1.24",
     "pikepdf>=9",
@@ -15,8 +26,12 @@ dependencies = [
     "numpy>=1.26",
     "Pillow>=10",
     "tqdm>=4.66",
-    "scikit-image>=0.22",
 ]
+
+[project.urls]
+Homepage = "https://github.com/4everbacon/pdfmrc"
+Issues = "https://github.com/4everbacon/pdfmrc/issues"
+Changelog = "https://github.com/4everbacon/pdfmrc/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
@@ -30,6 +45,9 @@ pdfmrc-gui = "pdfmrc.gui:main"
 
 [tool.setuptools]
 packages = ["pdfmrc"]
+
+[tool.setuptools.dynamic]
+version = { attr = "pdfmrc.__version__" }
 
 [tool.setuptools.package-data]
 pdfmrc = ["presets.toml", "text_direction.onnx", "locale/*.json"]

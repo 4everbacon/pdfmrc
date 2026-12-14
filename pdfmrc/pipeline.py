@@ -17,7 +17,6 @@ import cv2
 import numpy as np
 import pikepdf
 import pymupdf
-from skimage.metrics import structural_similarity
 
 from . import ocr as ocr_mod
 from .i18n import _
@@ -26,6 +25,21 @@ from .shapes import draw_rules
 from .pdfbuild import EncodedPage, add_text_layer, encode_layers, replace_page
 
 SSIM_DPI = 150
+
+
+def structural_similarity(a: np.ndarray, b: np.ndarray) -> float:
+    """SSIM двох 8-бітних зображень, як skimage.metrics.structural_similarity з типовими параметрами:
+    рівномірне вікно 7x7, вибіркова коваріація, без 3 пікселів по краях. Власна, щоб не тягнути scipy."""
+    x, y = a.astype(np.float64), b.astype(np.float64)
+    mean = lambda z: cv2.blur(z, (7, 7), borderType=cv2.BORDER_REFLECT)
+    norm = 49 / 48
+    ux, uy = mean(x), mean(y)
+    vx = norm * (mean(x * x) - ux * ux)
+    vy = norm * (mean(y * y) - uy * uy)
+    vxy = norm * (mean(x * y) - ux * uy)
+    c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
+    s = ((2 * ux * uy + c1) * (2 * vxy + c2)) / ((ux * ux + uy * uy + c1) * (vx + vy + c2))
+    return float(s[3:-3, 3:-3].mean())
 SSIM_WARN = 0.95
 MARK_MASS = 300  # темнота найменшої крапки в тексті, сума по пікселях на 200 dpi
 

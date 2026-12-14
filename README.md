@@ -1,166 +1,145 @@
 # pdfmrc
 
-Стискає скановані PDF методом MRC (mixed raster content) і сканує з мережевого БФП. Кожна сторінка ділиться на шари:
+**English** · [Українська](README.uk.md)
 
-- **текст**: чорна 1-бітна маска без JPEG-артефактів навколо літер;
-- **таблиця**: лінії сталої товщини та клітинки рівного кольору, намальовані вектором, тому без «драбинки»;
-- **колір**: печатки й підписи з чітким контуром;
-- **фон**: сильно зменшений JPEG, для чистого паперу майже порожній.
+Makes scanned PDFs several times smaller without making text harder to read, and scans straight from network
+MFPs without drivers. Windows, free and open source.
 
-Зовнішні програми не потрібні. Вхідні файли ніколи не змінюються.
+pdfmrc uses MRC (mixed raster content): every page is split into layers that are each stored the best way:
 
-## Запуск без командного рядка
+- **text**: a sharp black 1-bit mask with no JPEG noise around the letters;
+- **tables**: lines of even width and flat-colored cells drawn as vectors, so there is no staircase effect;
+- **color**: stamps and signatures with clean edges;
+- **background**: a strongly reduced JPEG, almost empty for clean paper.
 
-Двічі клацніть ярлик **«Стиснути PDF»** у папці програми. Також можна перетягнути на нього файли або папку. Далі натисніть «Стиснути».
+A 37-page 200 dpi scan of 16.4 MB becomes 2.0 MB; a 4-page color table of 3 MB becomes 238 KB.
+The original files are never changed.
 
-- Результат зберігається поруч з оригіналом із додатком `_mrc` у назві або в обраній папці. Оригінали не змінюються.
-- Клацніть рядок, щоб побачити подробиці й попередження; подвійний клік відкриває стиснутий файл.
-- «Зупинити» спрацьовує не одразу: програма завершує вже розпочаті сторінки.
+## Download
 
-Ярлик можна скопіювати на робочий стіл. Якщо перенести чи перейменувати папку програми, встановіть її наново (див. нижче) і створіть новий ярлик на `.venv\Scripts\pdfmrc-gui.exe`.
+Get `pdfmrc-<version>-windows-x64.zip` from [Releases](https://github.com/4everbacon/pdfmrc/releases),
+unpack it anywhere and run **pdfmrc-gui.exe**. `pdfmrc.exe` is the command-line version.
+Nothing else needs to be installed.
 
-## Сканування з БФП
+## Compressing files
 
-Кнопка «Сканувати…» у вікні програми. Вкажіть IP-адресу апарата, далі програма сама прочитає, що він підтримує:
-автоподавач чи скло, одна чи обидві сторони, колір, роздільність, розмір паперу, орієнтація, тип документа,
-яскравість, контраст, різкість.
+Add files or a folder (or drag them onto `pdfmrc-gui.exe`) and click **Compress**.
 
-- Повзунки найкраще лишати на типових значеннях (кнопка «Типові значення»). Перевірено на Xerox VersaLink C7020,
-  A3 з кольоровими клітинками: яскравість і тип документа апарат через мережу ігнорує; контраст +1 і більше
-  та стиснення в апараті −2 проявляють растр на кольорових заливках, і червоні цифри на них стають рваними;
-  контраст −1 робить чорний текст сірим і тоншим; різкість впливає мало, +2 лише збільшує файл.
+- The result is saved next to the original with `_mrc` added to the name, or into a folder you choose.
+- Click a row to see details and warnings; double-click opens the compressed file.
+- The language switch (🌐) is in the top right corner.
 
-- Усі аркуші з автоподавача потрапляють в один PDF. Якщо папір застряг, уже відскановані сторінки зберігаються.
-- «Орієнтація аркуша» означає, яким краєм папір іде в апарат. Типово A4 подається боком (довгим краєм),
-  A3 коротким краєм. Для кожного розміру запам'ятовується останній вибір. Якщо подати аркуш іншим краєм,
-  текст зріжеться; програма намагається це помітити й попередити, але лише за непрямими ознаками.
-- «Автоматичний» поворот ставить прямо і книжкові, і альбомні
-  сторінки з однієї стопки за напрямком рядків і перевертає ті, що лежали догори дригом. Напрямок тексту визначає
-  невелика нейромережа з PaddleOCR (файл `pdfmrc/text_direction.onnx`, ліцензія Apache 2.0). Сторінку майже без тексту
-  програма лишає як є.
-- Параметри запам'ятовуються у `%USERPROFILE%\.pdfmrc\scanner.json`.
-- Працює через протокол eSCL (AirScan), драйвери не потрібні. Порт 9100 призначений лише для друку, вказувати його не треба.
-  Сертифікат апарата самопідписаний, тому не перевіряється: користуйтеся цим лише у своїй мережі.
+## Scanning
 
-## Встановлення
+Click **Scan…**. pdfmrc talks to the device over eSCL (AirScan / Mopria), which most network MFPs from
+2015 on support. It reads what the device can do: feeder or glass, one or both sides, color, resolution,
+paper size.
 
-Потрібен Python 3.11 або новіший. У папці проєкту:
+- **Several scanners.** *Find on network…* lists devices that answer over mDNS and scans address ranges
+  (devices in other subnets are found this way). *Add…* takes an address manually. For each device you can set
+  the protocol (auto, HTTPS, HTTP), port, eSCL path, certificate check, legacy TLS ciphers and timeout.
+  Scan settings are remembered per device.
+- **Preview.** Before saving you see all pages: drag to reorder, rotate, delete, double-click to zoom.
+- **Automatic rotation** turns portrait and landscape pages from one stack upright and turns pages that were
+  fed upside down. The text direction is detected by a small neural network from PaddleOCR running on OpenCV.
+- Leave the device sliders at their defaults (**Defaults** button): on a Xerox VersaLink C7020, contrast +1 and
+  higher brings out the halftone of colored cells, and brightness and document type had no effect at all.
+- If a device answers but network scanning is turned off, enable AirPrint or Mopria scanning in its web
+  interface (administrator rights are usually needed).
+- Most MFPs have a self-signed certificate, so it is not checked by default. Use this in your own network.
+
+Settings are stored in `%USERPROFILE%\.pdfmrc\`.
+
+## Command line
+
+```powershell
+pdfmrc act.pdf                              # result: act_mrc.pdf next to it
+pdfmrc act.pdf -o small.pdf --report        # plus an HTML comparison of 3 random pages
+pdfmrc --dir scans --out done               # every PDF in a folder
+pdfmrc act.pdf --preset small               # smallest file
+pdfmrc act.pdf --threshold 70               # bolder text for faint scans
+pdfmrc act.pdf --lang en                    # messages and report in English
+```
+
+Existing results are not overwritten without `--overwrite`.
+
+| Option | What it does |
+|---|---|
+| `--preset` | `balanced` (default), `small`, `quality` or your own preset |
+| `--text-dpi` | text mask resolution, `0` = same as the original |
+| `--bg-dpi`, `--bg-quality` | background resolution and JPEG quality |
+| `--color-dpi`, `--color-quality` | resolution and JPEG quality of the stamp layer |
+| `--threshold` | text weight, 5–95, default 65. Below 60 is risky: commas start to look like periods |
+| `--sat-threshold` | from which saturation ink counts as colored, default 45 |
+| `--jbig2` | lossless JBIG2 via jbig2enc; CCITT G4 if it is missing |
+| `--ocr`, `--ocr-lang` | invisible text layer via Tesseract, default `ukr+eng` |
+| `--report` | HTML comparison next to the result (it contains page images) |
+| `--lang` | `uk` or `en`; default: the system language |
+| `--jobs` | number of processes, default: number of cores |
+
+## Presets
+
+| Preset | 37 pages, 200 dpi, 16.4 MB | Lowest SSIM |
+|---|---|---|
+| `small` | 1.37 MB | 0.908 |
+| `balanced` | 2.03 MB | 0.911 |
+| `quality` | 3.12 MB | 0.910 |
+
+Almost all of the size is the text mask. `small` stores it at 200 dpi (letter edges slightly jagged when zoomed in),
+`balanced` at 300 dpi, `quality` at 400 dpi. Your own presets go into `presets.toml` in the current folder,
+in `%USERPROFILE%\.pdfmrc\` or next to `pdfmrc.exe`; every parameter is described in `pdfmrc/presets.toml`.
+
+## Checks
+
+After every file pdfmrc checks the page count and sizes and that the result opens. If the result is not smaller
+than the original, a copy of the original is saved. It also reports:
+
+- **SSIM**: the lowest similarity to the original among the pages, with a warning below 0.95;
+- **lost and extra marks**: how many visible details, down to single dots, disappeared or appeared.
+
+SSIM does not notice a lost comma or a crossed-out number, so the second check matters more for documents with sums.
+
+## Limitations
+
+- Pages with real text, vector graphics or that are already black and white are left unchanged.
+- A digital signature inside the PDF becomes invalid after compression (pdfmrc warns about it).
+  Keep the originals of signed or legally important documents.
+- Photos on a page get worse: the method is made for text, tables, stamps and signatures.
+- Gray text becomes black, faint specks can become more visible.
+- Digits that were already faded on the scan are not restored.
+
+## Building from source
+
+Python 3.11 or newer:
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\pip install -e .
-```
-
-Далі команда доступна як `.venv\Scripts\pdfmrc`, а після `.venv\Scripts\activate` просто як `pdfmrc`.
-
-## Приклади
-
-```powershell
-pdfmrc акт.pdf                                # результат: акт_mrc.pdf поруч
-pdfmrc акт.pdf -o стиснутий.pdf --report      # плюс HTML-порівняння 3 випадкових сторінок
-pdfmrc --dir скани --out готово               # усі PDF з папки
-pdfmrc акт.pdf --preset small                 # найменший файл
-pdfmrc акт.pdf --threshold 70                 # жирніший текст для блідих сканів
-```
-
-Наявні результати не перезаписуються без `--overwrite`.
-
-## Параметри
-
-| Параметр | Що робить |
-|---|---|
-| `--preset` | `balanced` (типово), `small`, `quality` або власний профіль |
-| `--text-dpi` | роздільність маски тексту, `0` = як в оригіналі |
-| `--bg-dpi`, `--bg-quality` | роздільність і якість JPEG фону |
-| `--color-dpi`, `--color-quality` | роздільність і якість кольору печаток |
-| `--threshold` | жирність тексту, 5–95, типово 65. Менше за 60 небезпечно: коми стають схожі на крапки |
-| `--sat-threshold` | від якої насиченості чорнило вважається кольоровим, типово 45 |
-| `--jbig2` | JBIG2 через jbig2enc; якщо його немає, CCITT G4 |
-| `--ocr`, `--ocr-lang` | невидимий текстовий шар, типово `ukr+eng` |
-| `--report` | HTML-порівняння поруч із результатом (містить зображення сторінок документа) |
-| `--jobs` | кількість процесів, типово за кількістю ядер |
-
-## Результати на реальних файлах
-
-Акти КБ-2в, 37 сторінок, 200 dpi, 16,38 МБ. PDF-XChange Editor (150 dpi, JPEG середня) дає 5,4 МБ.
-
-| Профіль | Розмір | Найнижчий SSIM | Час (4 ядра) |
-|---|---|---|---|
-| `small` | 1,37 МБ | 0,9082 | 63 с |
-| `balanced` | 2,03 МБ | 0,9110 | 111 с |
-| `quality` | 3,12 МБ | 0,9099 | 182 с |
-
-Кольорова таблиця, 4 сторінки, 300 dpi, 2,98 МБ: `small` 170 КБ, `balanced` 238 КБ, `quality` 348 КБ.
-
-SSIM дуже чутливий до тонких ліній: рівна лінія на місці вигнутої на піксель уже помітно його знижує,
-хоча текст лишається тим самим.
-
-Майже весь розмір займає маска тексту. `small` зберігає її у 200 dpi (краї літер трохи
-зубчасті при збільшенні), `balanced` у 300 dpi. Для сканів 300 dpi `small` зменшує роздільність тексту,
-тому дрібний шрифт краще стискати з `balanced`.
-
-`quality` (400 dpi) дає лише трохи рівніші краї літер, ніж `balanced`, а SSIM майже однаковий.
-Для звичайних сканів 200–300 dpi він зазвичай не вартий зайвого розміру.
-
-## Власні профілі
-
-Створіть `presets.toml` у поточній папці або в `%USERPROFILE%\.pdfmrc\`:
-
-```toml
-["архів"]          # кирилична назва потребує лапок
-text_dpi = 240
-color_dpi = 75
-```
-
-Запуск: `pdfmrc акт.pdf --preset архів`. Усі параметри описані у `pdfmrc/presets.toml`.
-
-## Перевірки
-
-Після кожного файлу програма перевіряє кількість і розміри сторінок та чи відкривається результат.
-Якщо він не менший за оригінал, зберігається копія оригіналу. Також виводяться:
-
-- **SSIM**: найнижча подібність до оригіналу серед сторінок (сіре зображення, 150 dpi), попередження нижче 0,95;
-- **зниклі та зайві елементи**: скільки помітних деталей, аж до окремих крапок, зникло або з'явилося на чистому папері.
-
-SSIM не помічає зниклої коми чи перекресленого числа, тому друга перевірка важливіша для документів із сумами.
-Поодинокі «зайві» елементи зазвичай є продовженням блідих ліній таблиці, а десятки на сторінку означають проблему.
-
-## Обмеження
-
-- Сторінки зі справжнім текстом, векторною графікою або вже чорно-білі лишаються без змін.
-- Електронний підпис усередині PDF після стискання стає недійсним (програма попереджає).
-  Не видаляйте оригінали підписаних або юридично важливих документів.
-- Фотографії на сторінці погіршаться: метод розрахований на текст, таблиці, печатки й підписи.
-- Сірі відтінки тексту стають чорними, бліді цятки можуть стати помітнішими.
-- Цифри, вицвілі вже на скані, не відновлюються, а у звіті про зміни можуть не з'явитися.
-
-- Лінія перемальовується вектором, лише якщо її слід на скані суцільний. Обірвана або майже невидима лінія
-  лишається такою, як була, а її товщина береться спільна для всієї сторінки.
-- Сама сторінка не вирівнюється: аркуш у сканері тягнеться нерівномірно, і поворот цього не виправляє.
-
-## JBIG2
-
-Програма шукає `jbig2.exe` (проєкт jbig2enc) у `PATH` або за шляхом зі змінної `PDFMRC_JBIG2`.
-Використовується лише режим без втрат. Символьний режим навмисно недоступний: він може підмінити
-схожі цифри, наприклад 6 на 8.
-
-## OCR
-
-Встановіть [Tesseract для Windows](https://github.com/UB-Mannheim/tesseract/wiki) з мовами Ukrainian та English.
-Програма знайде його у `PATH`, у стандартній папці або за змінною `PDFMRC_TESSERACT`.
-
-## Тести
-
-```powershell
 .venv\Scripts\pip install -e .[dev]
 .venv\Scripts\python -m pytest
+.venv\Scripts\pdfmrc-gui
 ```
 
-## Один .exe (необов'язково)
+Executables: `pip install -e .[exe]`, then `powershell -ExecutionPolicy Bypass -File packaging\build.ps1`.
+
+## Translations
+
+Texts in the code are Ukrainian and serve as keys; translations live in `pdfmrc/locale/<code>.json`.
+To add a language, copy `en.json`, translate the values and add the language to `LANGUAGES` in `pdfmrc/i18n.py`.
+A test checks that every text has a translation.
+
+## Releases
+
+Update `__version__` in `pdfmrc/__init__.py` and `CHANGELOG.md`, then push a tag:
 
 ```powershell
-.venv\Scripts\pip install -e .[exe]
-.venv\Scripts\pyinstaller --onefile --console --name pdfmrc --add-data "pdfmrc/presets.toml;pdfmrc" --add-data "pdfmrc/text_direction.onnx;pdfmrc" --add-data "pdfmrc/locale;pdfmrc/locale" --collect-submodules skimage.metrics pdfmrc/__main__.py
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
-Результат: `dist\pdfmrc.exe`. Свій `presets.toml` можна покласти поруч із ним.
+GitHub Actions runs the tests, builds the executables and publishes the release with the notes from the changelog.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The executables bundle third-party components under their own licenses, including
+PyMuPDF (AGPL-3.0) and the PaddleOCR text direction model (Apache-2.0): see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

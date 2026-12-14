@@ -555,3 +555,13 @@ def test_black_blots_on_a_fill_are_reported():
     after[100:120, 100:120] = 17
     assert count_changes(before, after, 200)[1] >= 1
     assert count_changes(before, before, 200) == (0, 0)
+
+
+def test_own_ssim_matches_scikit_image():
+    skimage = pytest.importorskip("skimage.metrics")
+    from pdfmrc.pipeline import structural_similarity
+    rng = np.random.default_rng(3)
+    for shape in ((40, 57), (120, 90)):
+        a = rng.integers(0, 256, shape, dtype=np.uint8)
+        b = np.clip(a + rng.normal(0, 25, shape), 0, 255).astype(np.uint8)
+        assert structural_similarity(a, b) == pytest.approx(skimage.structural_similarity(a, b), abs=1e-9)

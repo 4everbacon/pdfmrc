@@ -1,0 +1,35 @@
+name: release
+
+# Новий реліз: оновіть __version__ у pdfmrc/__init__.py і CHANGELOG.md, потім
+#   git tag v0.3.0 && git push origin v0.3.0
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -e .[dev,exe]
+      - run: python -m pytest -q
+      - name: Check the tag matches the version
+        shell: pwsh
+        run: |
+          $version = python -c "import pdfmrc; print(pdfmrc.__version__)"
+          if ("v$version" -ne "${{ github.ref_name }}") { throw "tag ${{ github.ref_name }} != version $version" }
+      - run: powershell -ExecutionPolicy Bypass -File packaging\build.ps1
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          $notes = python packaging/release_notes.py $version
+          gh release create "${{ github.ref_name }}" "dist/pdfmrc-$version-windows-x64.zip" --title "pdfmrc $version" --notes "$notes"

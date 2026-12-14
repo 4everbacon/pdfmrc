@@ -5,7 +5,7 @@ __pycache__/
 *.egg-info/
 build/
 dist/
-*.spec
+/*.spec
 
 # Результати й власні документи користувача
 out/
