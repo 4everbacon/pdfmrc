@@ -11,6 +11,7 @@ import email.parser
 import email.policy
 import http.client
 import re
+import select
 import socket
 import time
 import uuid
@@ -102,11 +103,14 @@ def parse_probe_match(data: bytes) -> tuple[str, list[str]] | None:
     return _text(match, "EndpointReference", "Address"), xaddrs
 
 
-def discover_one(host: str, timeout: float = 3.0) -> tuple[str, list[str]] | None:
-    """Питає один апарат напряму, без групової розсилки: так працює й через маршрутизатор."""
+def discover_one(host: str, timeout: float = 3.0, source: str | None = None) -> tuple[str, list[str]] | None:
+    """Питає один апарат напряму, без групової розсилки: так працює й через маршрутизатор.
+    source: адреса відправника для обходу VPN (див. netpath)."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.settimeout(timeout)
         try:
+            if source:
+                s.bind((source, 0))
             s.sendto(probe_message(), (host, DISCOVERY_PORT))
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
@@ -119,27 +123,39 @@ def discover_one(host: str, timeout: float = 3.0) -> tuple[str, list[str]] | Non
     return None
 
 
-def browse(timeout: float = 3.0, stop=None) -> dict[str, tuple[str, list[str]]]:
-    """Групова розсилка WS-Discovery в своїй підмережі: {IP: (кінцева точка, адреси HTTP)}."""
+def browse(timeout: float = 3.0, stop=None, local: list[str] | None = None) -> dict[str, tuple[str, list[str]]]:
+    """Групова розсилка WS-Discovery з кожного адаптера: {IP: (кінцева точка, адреси HTTP)}.
+    Окремо з кожної адреси, бо інакше розсилка піде лише в тунель VPN."""
+    from .netpath import local_ipv4
     found = {}
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as s:
-        s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
-        s.settimeout(0.3)
+    sockets = []
+    for ip in (local_ipv4() if local is None else local) or [""]:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         try:
+            s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+            if ip:
+                s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(ip))
+                s.bind((ip, 0))
+            s.setblocking(False)
             s.sendto(probe_message(), (MULTICAST, DISCOVERY_PORT))
+            sockets.append(s)
         except OSError:
-            return found
+            s.close()
+    try:
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline and not (stop and stop.is_set()):
-            try:
-                data, (ip, _port) = s.recvfrom(65535)
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            match = parse_probe_match(data)
-            if match:
-                found[ip] = match
+        while sockets and time.monotonic() < deadline and not (stop and stop.is_set()):
+            ready, _w, _x = select.select(sockets, [], [], 0.3)
+            for s in ready:
+                try:
+                    data, (ip, _port) = s.recvfrom(65535)
+                except OSError:
+                    continue
+                match = parse_probe_match(data)
+                if match:
+                    found[ip] = match
+    finally:
+        for s in sockets:
+            s.close()
     return found
 
 
@@ -191,17 +207,18 @@ def multipart_parts(content_type: str, body: bytes) -> list[tuple[str, bytes]]:
 class Client:
     """Низькорівневі запити SOAP до однієї адреси HTTP."""
 
-    def __init__(self, url: str, timeout: float):
+    def __init__(self, url: str, timeout: float, source: str | None = None):
         m = re.match(r"(https?)://([^/]+)(/.*)?$", url, re.I)
         if not m:
             raise WsdError(_("незрозуміла адреса служби WSD: {url}").format(url=url))
         self.url, self.https, self.netloc, self.path = url, m.group(1).lower() == "https", m.group(2), m.group(3) or "/"
         self.timeout = timeout
+        self.source = (source, 0) if source else None
 
     def call(self, to: str, action: str, body: str = "", timeout: float | None = None) -> tuple[str, bytes]:
         """(тип вмісту, тіло) відповіді. Fault стає WsdError."""
         conn_type = http.client.HTTPSConnection if self.https else http.client.HTTPConnection
-        conn = conn_type(self.netloc, timeout=timeout or self.timeout)
+        conn = conn_type(self.netloc, timeout=timeout or self.timeout, source_address=self.source)
         try:
             conn.request("POST", self.path, envelope(to, action, body),
                          {"Content-Type": "application/soap+xml; charset=utf-8"})

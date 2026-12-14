@@ -49,6 +49,10 @@ paper size.
 - If a device answers but network scanning is turned off, enable AirPrint, Mopria or WSD scanning in its web
   interface (administrator rights are usually needed). Over WSD the brightness and contrast sliders are hidden:
   the device defaults work best anyway.
+- **VPN.** A full-tunnel VPN (OpenConnect and the like) takes the route to everything, so office devices in a
+  neighbouring subnet stop answering. pdfmrc notices that and talks to them from the computer's own office
+  address, with no route changes and no administrator rights. Other programs still need a route, for example
+  `route -p add 10.11.0.0 mask 255.255.0.0 <office gateway>` in an administrator console.
 - Most MFPs have a self-signed certificate, so it is not checked by default. Use this in your own network.
 
 Settings are stored in `%USERPROFILE%\.pdfmrc\`.

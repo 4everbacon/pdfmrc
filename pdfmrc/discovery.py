@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Callable, Iterable
 
-from . import wsd
+from . import netpath, wsd
 from .i18n import _
 from .scanner import Device, ScanError, Scanner
 
@@ -238,12 +238,12 @@ def _services(records) -> list[Found]:
 
 # --- перебір адрес
 
-def _open_port(host: str, stop: threading.Event | None) -> int | None:
+def _open_port(host: str, stop: threading.Event | None, source: str | None = None) -> int | None:
     for port in PORTS:
         if stop and stop.is_set():
             return None
         try:
-            with socket.create_connection((host, port), 0.6):
+            with socket.create_connection((host, port), 0.6, source_address=(source, 0) if source else None):
                 return port
         except OSError:
             pass
@@ -275,10 +275,12 @@ def sweep(hosts: list, progress: Callable[[int, int], None] | None = None,
           stop: threading.Event | None = None) -> list[Found]:
     hosts = [str(h) for h in hosts]
     done, lock, open_ = 0, threading.Lock(), []
+    local = netpath.local_ipv4()
 
     def knock(h):
         nonlocal done
-        port = _open_port(h, stop)
+        # Обхід VPN, як і в Scanner: див. netpath.
+        port = _open_port(h, stop, netpath.choose_source(h, netpath.default_source(h), local))
         with lock:
             done += 1
             if port:

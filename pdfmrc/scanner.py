@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import socket
 import ssl
@@ -19,7 +20,7 @@ import cv2
 import numpy as np
 import pymupdf
 
-from . import wsd
+from . import netpath, wsd
 from .i18n import _
 
 CONFIG = Path.home() / ".pdfmrc" / "scanner.json"
@@ -221,6 +222,26 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class _HttpFrom(urllib.request.HTTPHandler):
+    """HTTP з указаної адреси відправника (обхід VPN, див. netpath)."""
+
+    def __init__(self, source: str | None):
+        super().__init__()
+        self.source = (source, 0) if source else None
+
+    def http_open(self, req):
+        return self.do_open(http.client.HTTPConnection, req, source_address=self.source)
+
+
+class _HttpsFrom(urllib.request.HTTPSHandler):
+    def __init__(self, source: str | None, context: ssl.SSLContext):
+        super().__init__(context=context)
+        self.source = (source, 0) if source else None
+
+    def https_open(self, req):
+        return self.do_open(http.client.HTTPSConnection, req, context=self._context, source_address=self.source)
+
+
 class Scanner:
     """Сканер eSCL. Scanner(device) для протоколу wsd дає WsdScanner, а для auto стає ним сам,
     якщо eSCL не відповідає, а WSD так."""
@@ -243,15 +264,25 @@ class Scanner:
         self.timeout = max(3, device.timeout)
         self.base: str | None = None
         self.auto = device.protocol == "auto"
-        context = ssl.create_default_context()
+        context = self._context = ssl.create_default_context()
         if not device.verify_tls:
             context.check_hostname = False
             context.verify_mode = ssl.CERT_NONE
         if device.legacy_tls:
             context.set_ciphers("DEFAULT:@SECLEVEL=1")
+        # Якщо VPN перехоплює маршрут до апарата, звертаємося з офісної адреси комп'ютера.
+        self.bypass = netpath.bypass_source(host)
+        self._use_source(self.bypass)
+
+    def _use_source(self, source: str | None) -> None:
+        self.source = source
         # Без проксі: апарат у локальній мережі.
         self._opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context), _NoRedirect)
+            urllib.request.ProxyHandler({}), _HttpFrom(source), _HttpsFrom(source, self._context), _NoRedirect)
+
+    def _sources(self) -> list[str | None]:
+        """Спершу обхід VPN, якщо він потрібен, потім звичайний маршрут системи."""
+        return [self.bypass, None] if self.bypass else [None]
 
     def _request(self, method: str, path: str, body: bytes | None = None, timeout: float | None = None):
         """Повертає (код, заголовки, тіло). Коди помилок HTTP не є винятком."""
@@ -270,19 +301,23 @@ class Scanner:
             return
         host = f"[{self.host}]" if ":" in self.host else self.host
         answered = False
-        for scheme in self.schemes:
-            self.base = f"{scheme}://{host}" + (f":{self.port}" if self.port else "")
-            try:
-                code = self._request("GET", f"{self.root}/ScannerStatus", timeout=min(6, self.timeout))[0]
-                if code in (200, 401, 503):
-                    return
-                answered = True
-            except ssl.SSLCertVerificationError as e:
-                self.base = None
-                raise ScanError(_("сертифікат сканера {host} не пройшов перевірку. Вимкніть перевірку сертифіката "
-                                  "в параметрах сканера").format(host=self.host)) from e
-            except (OSError, urllib.error.URLError):
-                pass
+        for source in self._sources():
+            self._use_source(source)
+            for scheme in self.schemes:
+                self.base = f"{scheme}://{host}" + (f":{self.port}" if self.port else "")
+                try:
+                    code = self._request("GET", f"{self.root}/ScannerStatus", timeout=min(6, self.timeout))[0]
+                    if code in (200, 401, 503):
+                        return
+                    answered = True
+                except ssl.SSLCertVerificationError as e:
+                    self.base = None
+                    raise ScanError(_("сертифікат сканера {host} не пройшов перевірку. Вимкніть перевірку "
+                                      "сертифіката в параметрах сканера").format(host=self.host)) from e
+                except (OSError, urllib.error.URLError):
+                    pass
+            if answered:
+                break
         self.base = None
         if self.auto and WsdScanner.adopt(self):
             return
@@ -467,27 +502,31 @@ class WsdScanner(Scanner):
     def _connect(self) -> None:
         if self.service:
             return
-        found = wsd.discover_one(self.host, min(3, self.timeout))
         host = f"[{self.host}]" if ":" in self.host else self.host
         guess = f"http://{host}" + (f":{self.port}" if self.port and self.port != 80 else "") + "/ws/"
-        endpoint, addresses = found if found else ("", [])
         last: Exception | None = None
-        for url in dict.fromkeys(addresses + [guess]):
-            try:
-                _ctype, data = wsd.Client(url, min(6, self.timeout)).call(
-                    endpoint or url, "http://schemas.xmlsoap.org/ws/2004/09/transfer/Get")
-                info = wsd.parse_metadata(data, url)
-            except (OSError, wsd.WsdError, ET.ParseError) as e:
-                last = e
-                continue
-            self.endpoint, self.service, self.model = endpoint, info.service, info.model
-            return
+        for source in self._sources():
+            found = wsd.discover_one(self.host, min(3, self.timeout), source)
+            endpoint, addresses = found if found else ("", [])
+            for url in dict.fromkeys(addresses + [guess]):
+                try:
+                    _ctype, data = wsd.Client(url, min(6, self.timeout), source).call(
+                        endpoint or url, "http://schemas.xmlsoap.org/ws/2004/09/transfer/Get")
+                    info = wsd.parse_metadata(data, url)
+                except (OSError, wsd.WsdError, ET.ParseError) as e:
+                    last = e
+                    continue
+                self.endpoint, self.service, self.model, self.source = endpoint, info.service, info.model, source
+                return
         raise ScanError(_("сканер {host} не відповідає через WSD: {e}").format(host=self.host, e=last))
+
+    def _client(self, timeout: float) -> wsd.Client:
+        return wsd.Client(self.service, timeout, self.source)
 
     def _soap(self, action: str, body: str = "", timeout: float | None = None) -> tuple[str, bytes]:
         self._connect()
         try:
-            return wsd.Client(self.service, self.timeout).call(self.service, f"{wsd.SCAN}/{action}", body, timeout)
+            return self._client(self.timeout).call(self.service, f"{wsd.SCAN}/{action}", body, timeout)
         except (socket.timeout, TimeoutError) as e:
             raise ScanError(_("сканер перестав відповідати")) from e
         except OSError as e:
@@ -515,7 +554,7 @@ class WsdScanner(Scanner):
 
     def _start(self, s: ScanSettings, caps: ScannerCaps) -> tuple[str, str]:
         try:
-            _ctype, data = wsd.Client(self.service, max(60, self.timeout)).call(
+            _ctype, data = self._client(max(60, self.timeout)).call(
                 self.service, f"{wsd.SCAN}/CreateScanJob", wsd.scan_ticket(s, caps))
         except OSError as e:
             raise ScanError(_("зв'язок зі сканером перервано: {e}").format(e=e)) from e
@@ -536,7 +575,7 @@ class WsdScanner(Scanner):
         deadline = time.monotonic() + PAGE_TIMEOUT
         while True:
             try:
-                ctype, data = wsd.Client(self.service, PAGE_TIMEOUT).call(
+                ctype, data = self._client(PAGE_TIMEOUT).call(
                     self.service, f"{wsd.SCAN}/RetrieveImage", body)
             except (socket.timeout, TimeoutError) as e:
                 if stop.is_set() or not self._still_working():
@@ -565,7 +604,7 @@ class WsdScanner(Scanner):
 
     def _cancel(self, job: tuple[str, str]) -> None:
         try:
-            wsd.Client(self.service, 10).call(self.service, f"{wsd.SCAN}/CancelJob",
+            self._client(10).call(self.service, f"{wsd.SCAN}/CancelJob",
                                               f"<sca:CancelJobRequest><sca:JobId>{job[0]}</sca:JobId>"
                                               "</sca:CancelJobRequest>")
         except (OSError, wsd.WsdError):

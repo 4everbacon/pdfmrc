@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Scanners in the office network are reachable while a full-tunnel VPN (OpenConnect and the like) is on:
+  pdfmrc connects from the computer's own office address. Finding scanners works through the VPN too.
+- A long stack is no longer cut off while the device is still scanning it before sending the first page
+  (a VersaLink C7020 needs about 100 s for 94 sheets).
+- Compression starts no more processes than fit into free memory (each takes up to about 0.8 GB).
+
 ## 0.2.0 — 2026-12-14
 
 ### Added
