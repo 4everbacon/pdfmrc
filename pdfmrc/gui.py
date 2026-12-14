@@ -15,7 +15,7 @@ from tkinter import filedialog, messagebox, ttk
 from . import i18n, updates
 from .cli import format_percent, format_size
 from .i18n import _
-from .pipeline import SSIM_WARN, FileResult, Job, compress, init_worker
+from .pipeline import SSIM_WARN, FileResult, Job, compress, default_jobs, init_worker
 from .presets import PresetError, load_presets, make_params
 from .report import write_report
 from .scan_dialog import ScanDialog
@@ -306,7 +306,7 @@ class App:
         """Працює в окремому потоці, тому з вікном спілкується лише через чергу."""
         put = self.events.put
         try:
-            with ProcessPoolExecutor(min(os.cpu_count() or 1, 61), initializer=init_worker) as pool:
+            with ProcessPoolExecutor(default_jobs(), initializer=init_worker) as pool:
                 for n, (item, src, dst) in enumerate(items):
                     if self.stop.is_set():
                         break

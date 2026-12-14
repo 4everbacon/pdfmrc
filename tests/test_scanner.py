@@ -26,8 +26,11 @@ def jpeg(w=248, h=351):
 class FakeMfp(ThreadingHTTPServer):
     """Поводиться як справжній апарат: віддає аркуші по одному, між ними 503, наприкінці 404."""
 
-    def __init__(self, sheets=3, adf="ScannerAdfLoaded", post=201, fail_at=None, endless=False, images=None):
+    def __init__(self, sheets=3, adf="ScannerAdfLoaded", post=201, fail_at=None, endless=False, images=None,
+                 warmup=0, busy="Processing"):
         super().__init__(("127.0.0.1", 0), Handler)
+        # warmup: скільки разів відповісти 503, поки апарат сканує стопку; busy: стан, який він тоді повідомляє.
+        self.warmup, self.busy, self.posted = warmup, busy, False
         self.left, self.adf, self.post, self.fail_at, self.endless = sheets, adf, post, fail_at, endless
         self.images = images
         self.sent, self.asked, self.request_xml, self.deleted, self.after = 0, 0, b"", False, adf
@@ -55,10 +58,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/eSCL/ScannerCapabilities":
             self.reply(200, CAPS)
         elif self.path == "/eSCL/ScannerStatus":
-            self.reply(200, f"<s><State>Idle</State><AdfState>{s.after if s.sent else s.adf}</AdfState></s>".encode())
+            state = s.busy if s.posted and (s.left > 0 or s.endless) else "Idle"
+            self.reply(200, f"<s><State>{state}</State><AdfState>{s.after if s.sent else s.adf}</AdfState></s>"
+                       .encode())
         elif self.path == "/eSCL/ScanJobs/7/NextDocument":
             s.asked += 1
-            if s.asked % 2:
+            if s.warmup:
+                s.warmup -= 1
+                self.reply(503, Retry_After="0")
+            elif s.asked % 2:
                 self.reply(503, Retry_After="0")
             elif s.fail_at is not None and s.sent == s.fail_at:
                 self.reply(500)
@@ -73,6 +81,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.server.request_xml = self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.posted = True
         # Справжні апарати вказують тут власне ім'я, якого комп'ютер може не знати.
         self.reply(self.server.post, Location="http://XC000000.local/eSCL/ScanJobs/7")
 
@@ -169,6 +178,18 @@ def test_stop_cancels_job(mfp, tmp_path):
     stop = threading.Event()
     result = scanner.scan(ScanSettings(), caps, tmp_path / "a.pdf", lambda n: n == 2 and stop.set(), stop)
     assert result.pages == 2 and "зупинено" in result.warning and server.deleted
+
+
+def test_long_stack_is_awaited_while_device_works(mfp, tmp_path, monkeypatch):
+    """C7020 спершу сканує всю стопку; поки він каже Processing, чекаємо далі за PAGE_TIMEOUT."""
+    from pdfmrc import scanner as scanner_mod
+    monkeypatch.setattr(scanner_mod, "PAGE_TIMEOUT", 0)
+    _, scanner, caps = mfp(sheets=2, warmup=3)
+    assert scanner.scan(ScanSettings(), caps, tmp_path / "a.pdf").pages == 2
+    server, scanner, caps = mfp(sheets=2, warmup=3, busy="Idle")
+    with pytest.raises(ScanError, match="вчасно"):
+        scanner.scan(ScanSettings(), caps, tmp_path / "b.pdf")
+    assert server.deleted
 
 
 def test_address():

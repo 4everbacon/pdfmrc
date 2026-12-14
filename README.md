@@ -78,7 +78,7 @@ Existing results are not overwritten without `--overwrite`.
 | `--ocr`, `--ocr-lang` | invisible text layer via Tesseract, default `ukr+eng` |
 | `--report` | HTML comparison next to the result (it contains page images) |
 | `--lang` | `uk` or `en`; default: the system language |
-| `--jobs` | number of processes, default: number of cores |
+| `--jobs` | number of processes, default: number of cores, fewer if free memory is short (about 0.8 GB each) |
 
 ## Presets
 

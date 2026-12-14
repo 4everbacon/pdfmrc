@@ -13,7 +13,7 @@ from tqdm import tqdm
 from . import __version__, i18n, ocr
 from .i18n import _
 from .pdfbuild import find_jbig2
-from .pipeline import SSIM_WARN, FileResult, Job, PdfMrcError, compress, init_worker
+from .pipeline import SSIM_WARN, FileResult, Job, PdfMrcError, compress, default_jobs, init_worker
 from .presets import PresetError, load_presets, make_params
 from .report import write_report
 
@@ -43,7 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--ocr", action="store_true", help=_("невидимий текстовий шар через Tesseract"))
     g.add_argument("--ocr-lang", default="ukr+eng", help=_("мови OCR (типово ukr+eng)"))
     g.add_argument("--report", action="store_true", help=_("HTML-порівняння 3 випадкових сторінок"))
-    g.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help=_("кількість процесів"))
+    g.add_argument("--jobs", type=int, default=None, help=_("кількість процесів"))
     g.add_argument("--lang", choices=list(i18n.LANGUAGES), help=_("мова повідомлень і звіту (типово мова системи)"))
     p.add_argument("--version", action="version", version=f"pdfmrc {__version__}")
     return p
@@ -146,7 +146,7 @@ def main(argv: list[str] | None = None) -> int:
         print(_("У папці {path} немає PDF.").format(path=args.dir))
         return 0
 
-    jobs = max(1, min(args.jobs, 61))  # 61 процес: межа Windows для ProcessPoolExecutor
+    jobs = max(1, min(args.jobs, 61)) if args.jobs else default_jobs()  # 61: межа Windows
     pool = ProcessPoolExecutor(jobs, initializer=init_worker) if jobs > 1 else None
     try:
         done, failed = _run(targets, args, Job(params, jbig2, tesseract, args.ocr_lang), pool)

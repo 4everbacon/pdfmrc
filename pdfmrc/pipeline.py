@@ -83,6 +83,35 @@ class FileResult:
     warnings: list[str] = field(default_factory=list)
 
 
+WORKER_MEMORY = 800 * 2**20     # байт: стільки бере процес на сторінці A4 300 dpi (заміряно до 750 МБ)
+
+
+def free_memory() -> int | None:
+    """Вільна фізична пам'ять у байтах (лише Windows; деінде None)."""
+    if os.name != "nt":
+        return None
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong),
+                    ("available", ctypes.c_ulonglong), ("page_total", ctypes.c_ulonglong),
+                    ("page_free", ctypes.c_ulonglong), ("virtual_total", ctypes.c_ulonglong),
+                    ("virtual_free", ctypes.c_ulonglong), ("extended", ctypes.c_ulonglong)]
+    s = Status()
+    s.length = ctypes.sizeof(s)
+    return s.available if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else None
+
+
+def default_jobs(free: int | None = -1) -> int:
+    """Скільки процесів запускати: за ядрами, але не більше, ніж уміщається у вільну пам'ять.
+    Windows дозволяє ProcessPoolExecutor щонайбільше 61 процес."""
+    free = free_memory() if free == -1 else free
+    jobs = min(os.cpu_count() or 1, 61)
+    if free is not None:
+        jobs = min(jobs, int(free * 0.8) // WORKER_MEMORY)
+    return max(1, jobs)
+
+
 def init_worker() -> None:
     # Паралельність дають процеси; потоки OpenCV у кожному з них лише конкурували б.
     cv2.setNumThreads(1)

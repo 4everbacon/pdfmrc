@@ -25,7 +25,8 @@ from .i18n import _
 CONFIG = Path.home() / ".pdfmrc" / "scanner.json"
 UNIT = 300 / 25.4            # eSCL міряє область у 1/300 дюйма
 AUTO_TURN = -1               # поворот за напрямком рядків
-PAGE_TIMEOUT = 180           # с; перша сторінка чекає, поки прогріється лампа
+PAGE_TIMEOUT = 180           # с без відповіді, поки апарат не каже, що працює. Довгу стопку C7020 спершу сканує
+                             # цілком (близько 1 с на аркуш) і лише тоді віддає першу сторінку.
 
 PAPERS = {                   # мм: коротка й довга сторони
     "A4": (210, 297),
@@ -410,13 +411,22 @@ class Scanner:
             if code != 503:
                 raise ScanError(_("сканер перервав завдання (код {code})").format(code=code))
             if time.monotonic() > deadline:
-                raise ScanError(_("сканер не віддав сторінку вчасно"))
+                if not self._still_working():
+                    raise ScanError(_("сканер не віддав сторінку вчасно"))
+                deadline = time.monotonic() + PAGE_TIMEOUT
             try:
                 pause = float(headers.get("Retry-After") or 1)
             except ValueError:
                 pause = 1
             if stop.wait(min(max(pause, 0.5), 5)):
                 raise ScanError(_("сканування зупинено"))
+
+    def _still_working(self) -> bool:
+        """Чи апарат досі сканує: тоді на сторінку варто чекати далі."""
+        try:
+            return self.status()[0] == "Processing"
+        except ScanError:
+            return False
 
     def _quiet_adf_state(self) -> str:
         try:
@@ -529,16 +539,22 @@ class WsdScanner(Scanner):
                 ctype, data = wsd.Client(self.service, PAGE_TIMEOUT).call(
                     self.service, f"{wsd.SCAN}/RetrieveImage", body)
             except (socket.timeout, TimeoutError) as e:
-                raise ScanError(_("сканер не віддав сторінку вчасно")) from e
+                if stop.is_set() or not self._still_working():
+                    raise ScanError(_("сканер не віддав сторінку вчасно")) from e
+                deadline = time.monotonic() + PAGE_TIMEOUT
+                continue
             except OSError as e:
                 raise ScanError(_("зв'язок зі сканером перервано: {e}").format(e=e)) from e
             except wsd.WsdError as e:
                 # Сторінки скінчилися; деякі апарати після останньої вже не знають завдання.
                 if e.code in ("ClientErrorNoImagesAvailable", "ClientErrorJobIdNotFound"):
                     return None
-                if e.code not in ("ServerErrorTemporaryError", "ServerErrorNotAcceptingJobs") \
-                        or time.monotonic() > deadline:
+                if e.code not in ("ServerErrorTemporaryError", "ServerErrorNotAcceptingJobs"):
                     raise ScanError(_("сканер перервав завдання: {e}").format(e=e)) from e
+                if time.monotonic() > deadline:
+                    if not self._still_working():
+                        raise ScanError(_("сканер не віддав сторінку вчасно")) from e
+                    deadline = time.monotonic() + PAGE_TIMEOUT
                 if stop.wait(1):
                     raise ScanError(_("сканування зупинено")) from e
                 continue
