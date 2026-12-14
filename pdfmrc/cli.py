@@ -40,8 +40,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--sat-threshold", type=int, help=_("насиченість кольорового чорнила, 1-255 (типово 45)"))
     g.add_argument("--jbig2", action="store_true", help=_("JBIG2 без втрат через jbig2enc, інакше CCITT G4"))
     g = p.add_argument_group(_("додатково"))
-    g.add_argument("--ocr", action="store_true", help=_("невидимий текстовий шар через Tesseract"))
-    g.add_argument("--ocr-lang", default="ukr+eng", help=_("мови OCR (типово ukr+eng)"))
+    g.add_argument("--ocr", action="store_true", help=_("невидимий текстовий шар (пошук і копіювання тексту)"))
+    g.add_argument("--ocr-engine", choices=ocr.ENGINES, default=None,
+                   help=_("засіб розпізнавання; типово той, що вибрано в налаштуваннях програми, або auto"))
+    g.add_argument("--ocr-lang", default="ukr+eng", help=_("мови Tesseract (типово ukr+eng)"))
     g.add_argument("--report", action="store_true", help=_("HTML-порівняння 3 випадкових сторінок"))
     g.add_argument("--jobs", type=int, default=None, help=_("кількість процесів"))
     g.add_argument("--lang", choices=list(i18n.LANGUAGES), help=_("мова повідомлень і звіту (типово мова системи)"))
@@ -133,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(_("немає профілю «{name}»; доступні: {names}").format(name=args.preset,
                                                                                names=", ".join(presets)))
         params = make_params(presets[args.preset], {n: getattr(args, n) for n in OVERRIDES})
-        tesseract = ocr.check(args.ocr_lang) if args.ocr else None
+        engine = ocr.resolve(args.ocr_engine or ocr.chosen_engine(), args.ocr_lang) if args.ocr else None
     except PresetError as e:
         parser.error(str(e))
     except ocr.OcrUnavailable as e:
@@ -149,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     jobs = max(1, min(args.jobs, 61)) if args.jobs else default_jobs()  # 61: межа Windows
     pool = ProcessPoolExecutor(jobs, initializer=init_worker) if jobs > 1 else None
     try:
-        done, failed = _run(targets, args, Job(params, jbig2, tesseract, args.ocr_lang), pool)
+        done, failed = _run(targets, args, Job(params, jbig2, engine, args.ocr_lang), pool)
     except KeyboardInterrupt:
         print(_("Перервано."), file=sys.stderr)
         return 130

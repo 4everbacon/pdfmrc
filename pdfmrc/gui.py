@@ -12,7 +12,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import clipboard, i18n, result_dialog, selfupdate, update_dialog, updates
+from . import clipboard, i18n, ocr, result_dialog, selfupdate, update_dialog, updates
 from .cli import format_percent, format_size
 from .i18n import _
 from .pipeline import SSIM_WARN, FileResult, Job, compress, default_jobs, init_worker
@@ -334,11 +334,19 @@ class App:
         except PresetError as e:
             messagebox.showerror(_("Профіль"), str(e))
             return
+        engine = None
+        if ocr.layer_enabled():
+            try:
+                engine = ocr.resolve(ocr.chosen_engine())
+            except ocr.OcrUnavailable as e:
+                if not messagebox.askyesno(_("Текстовий шар"), _("Не вийде додати текстовий шар: {e}\n\n"
+                                                                 "Стиснути без нього?").format(e=e)):
+                    return
         self.stop.clear()
         self.finished = []
         self.lock(True)
         self.progress.configure(maximum=len(items), value=0)
-        self.worker = threading.Thread(target=self.work, args=(items, Job(params), self.report.get()), daemon=True)
+        self.worker = threading.Thread(target=self.work, args=(items, Job(params, ocr=engine), self.report.get()), daemon=True)
         self.worker.start()
 
     def lock(self, busy: bool) -> None:

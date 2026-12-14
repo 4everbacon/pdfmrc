@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -41,9 +42,16 @@ class Release:
     digest: str = ""            # sha256 архіву за даними GitHub
 
 
-def asset_name(version: str) -> str:
+def full_edition() -> bool:
+    """Повна збірка — та, що містить RapidOCR. Оновлюється вона теж повною."""
+    return importlib.util.find_spec("rapidocr") is not None
+
+
+def asset_name(version: str, full: bool | None = None) -> str:
     """Назва архіву релізу. Від неї залежить самооновлення попередніх версій, тож не змінювати."""
-    return f"pdfmrc-{version}-windows-x64.zip"
+    if full is None:
+        full = full_edition()
+    return f"pdfmrc-{version}-windows-x64{'-full' if full else ''}.zip"
 
 
 def version_key(text: str) -> tuple[int, ...]:
@@ -55,12 +63,12 @@ def is_newer(candidate: str, current: str = __version__) -> bool:
     return version_key(candidate) > version_key(current)
 
 
-def parse_release(data: bytes) -> Release:
+def parse_release(data: bytes, full: bool | None = None) -> Release:
     try:
         info = json.loads(data)
         release = Release(info["tag_name"].lstrip("vV"), info.get("html_url") or RELEASES, info.get("body") or "")
         for asset in info.get("assets") or []:
-            if asset.get("name") == asset_name(release.version):
+            if asset.get("name") == asset_name(release.version, full):
                 digest = asset.get("digest") or ""
                 release.asset_url = asset.get("browser_download_url") or ""
                 release.asset_size = int(asset.get("size") or 0)

@@ -26,6 +26,15 @@ dependencies = [
     "numpy>=1.26",
     "Pillow>=10",
     "tqdm>=4.66",
+    # Розпізнавання тексту, вбудоване у Windows, і сертифікати Windows для завантаження моделі.
+    "winrt-runtime>=3; sys_platform == 'win32'",
+    "winrt-Windows.Foundation>=3; sys_platform == 'win32'",
+    "winrt-Windows.Foundation.Collections>=3; sys_platform == 'win32'",
+    "winrt-Windows.Globalization>=3; sys_platform == 'win32'",
+    "winrt-Windows.Graphics.Imaging>=3; sys_platform == 'win32'",
+    "winrt-Windows.Media.Ocr>=3; sys_platform == 'win32'",
+    "winrt-Windows.Storage.Streams>=3; sys_platform == 'win32'",
+    "truststore>=0.9",
 ]
 
 [project.urls]
@@ -36,6 +45,9 @@ Changelog = "https://github.com/4everbacon/pdfmrc/blob/main/CHANGELOG.md"
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 exe = ["pyinstaller>=6"]
+# Повна збірка: RapidOCR читає українську без мовного пакета Windows.
+# Версія RapidOCR закріплена: ocr.py бере з неї модель пошуку тексту PP-OCRv6_det_small за назвою.
+ocr = ["rapidocr>=3.10,<3.11", "onnxruntime>=1.20"]
 
 [project.scripts]
 pdfmrc = "pdfmrc.cli:main"
@@ -50,7 +62,7 @@ packages = ["pdfmrc"]
 version = { attr = "pdfmrc.__version__" }
 
 [tool.setuptools.package-data]
-pdfmrc = ["presets.toml", "text_direction.onnx", "locale/*.json"]
+pdfmrc = ["presets.toml", "text_direction.onnx", "ocr_eslav_dict.txt", "glyphless.ttf", "locale/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

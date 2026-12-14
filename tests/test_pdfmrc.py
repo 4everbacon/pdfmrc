@@ -262,14 +262,14 @@ def test_jbig2_renders_same_as_g4(tmp_path, monkeypatch, result):
 
 
 def test_ocr_layer_is_searchable_and_invisible(tmp_path, monkeypatch, result):
-    def fake_text(rgb, dpi, exe, lang):
+    def fake_text(rgb, dpi, engine, lang, rotation=0):
         doc = pymupdf.open()
         page = doc.new_page(width=rgb.shape[1] * 72 / dpi, height=rgb.shape[0] * 72 / dpi)
         page.insert_text((100, 200), "searchable", render_mode=3)
         return doc.tobytes()
 
     monkeypatch.setattr(ocr, "text_layer", fake_text)
-    res = compress(result.source, tmp_path / "o.pdf", Job(Params(), tesseract="tesseract"))
+    res = compress(result.source, tmp_path / "o.pdf", Job(Params(), ocr="tesseract"))
     with pymupdf.open(res.output) as doc:
         hit = doc[0].search_for("searchable")
     assert len(hit) == 1 and abs(hit[0].x0 - 100) < 2 and abs(hit[0].y1 - 200) < 8
@@ -296,7 +296,7 @@ def test_ocr_layer_with_embedded_cyrillic_font():
 
 def test_cli_missing_tools(tmp_path, monkeypatch, capsys, result):
     monkeypatch.setattr(ocr, "find_tesseract", lambda: None)
-    assert cli.main([str(result.source), "-o", str(tmp_path / "x.pdf"), "--ocr"]) == 2
+    assert cli.main([str(result.source), "-o", str(tmp_path / "x.pdf"), "--ocr", "--ocr-engine", "tesseract"]) == 2
     assert "Tesseract не знайдено" in capsys.readouterr().err
     monkeypatch.setattr(cli, "find_jbig2", lambda: None)
     assert cli.main([str(result.source), "-o", str(tmp_path / "x.pdf"), "--jbig2", "--jobs", "1"]) == 0

@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Text recognition: an invisible text layer in compressed PDFs, so they can be searched and copied from.
+  Turn it on in ⚙. Engines: the one built into Windows (fast; Ukrainian needs the Windows OCR language pack),
+  RapidOCR (reads Ukrainian better than Windows without the language pack, no administrator rights, slow; full build only, its model downloads from ⚙
+  or installs from a file) and Tesseract. `--ocr-engine` on the command line.
+- The full build `pdfmrc-<version>-windows-x64-full.zip` with RapidOCR. It updates itself to the full build.
+
+### Changed
+- `--ocr` no longer needs Tesseract: by default it uses the engine chosen in ⚙ (automatic: Windows with Ukrainian,
+  then Tesseract, then Windows without Ukrainian, then RapidOCR). `--ocr-engine tesseract` keeps the old behaviour.
+- The text layer takes about 2 KB per page: its font has no glyphs.
+- Page preview: the strip no longer hides the Save button under the taskbar. "Keep as is" is gone; closing the
+  window after changing pages asks whether to save.
+
 ## 0.2.2 — 2026-12-14
 
 ### Added

@@ -1,4 +1,4 @@
-"""Вікно «Налаштування»: мова, версія, оновлення й посилання на сторінку проєкту."""
+"""Вікно «Налаштування»: мова, розпізнавання тексту, версія, оновлення й посилання на сторінку проєкту."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import Callable
 
 from . import __version__, i18n, result_dialog, updates
 from .i18n import _
+from .ocr_settings import OcrSettings
 
 
 def link(parent, text: str, url: str) -> ttk.Label:
@@ -36,7 +37,8 @@ class SettingsDialog:
         box.columnconfigure(1, weight=1)
 
         general = ttk.Frame(box)
-        general.grid(row=0, column=0, columnspan=2, sticky="w")
+        general.grid(row=0, column=0, columnspan=2, sticky="ew")
+        general.columnconfigure(1, weight=1)
         ttk.Label(general, text=_("Мова програми й звіту:")).grid(row=0, column=0, sticky="w", padx=(0, 10))
         self.language = ttk.Combobox(general, state="readonly", width=16, values=list(i18n.LANGUAGES.values()))
         self.language.current(list(i18n.LANGUAGES).index(i18n.current()))
@@ -47,6 +49,9 @@ class SettingsDialog:
                                         "або зберегти"), variable=self.offer,
                         command=lambda: self.remember(result_dialog.SETTING, self.offer.get())).grid(
             row=1, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        ttk.Separator(general).grid(row=2, column=0, columnspan=2, sticky="ew", pady=12)
+        self.ocr = OcrSettings(general)
+        self.ocr.frame.grid(row=3, column=0, columnspan=2, sticky="ew")
 
         ttk.Separator(box).grid(row=1, column=0, columnspan=2, sticky="ew", pady=12)
         ttk.Label(box, text=_("Версія:")).grid(row=2, column=0, sticky="w")
@@ -132,4 +137,5 @@ class SettingsDialog:
         self.win.after(100, self.poll)
 
     def close(self) -> None:
+        self.ocr.close()
         self.win.destroy()

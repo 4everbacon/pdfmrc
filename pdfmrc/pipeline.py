@@ -52,7 +52,7 @@ class PdfMrcError(RuntimeError):
 class Job:
     params: Params
     jbig2: str | None = None
-    tesseract: str | None = None
+    ocr: str | None = None          # рушій розпізнавання для текстового шару (ocr.ENGINES без auto)
     ocr_lang: str = "ukr+eng"
 
 
@@ -237,7 +237,7 @@ def process_page(path: str, mtime: float, index: int, job: Job) -> PageResult:
                                      cv2.cvtColor(render(new[0], SSIM_DPI), cv2.COLOR_RGB2GRAY))
         lost, added = count_changes(render(page, 200), render(new[0], 200), 200,
                                     _rule_zone(layers, rect, page))
-    text = ocr_mod.text_layer(rgb, dpi, job.tesseract, job.ocr_lang) if job.tesseract else None
+    text = ocr_mod.text_layer(rgb, dpi, job.ocr, job.ocr_lang, rotation) if job.ocr else None
     return PageResult(index, encoded, rect, text, float(ssim), lost, added)
 
 

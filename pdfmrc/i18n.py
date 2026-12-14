@@ -67,7 +67,7 @@ def system_language() -> str:
 
 def saved_language(path: Path = SETTINGS) -> str | None:
     try:
-        code = json.loads(path.read_text(encoding="utf-8")).get("language")
+        code = json.loads(path.read_text(encoding="utf-8-sig")).get("language")
     except (OSError, ValueError, AttributeError):
         return None
     return code if code in LANGUAGES else None
@@ -76,7 +76,7 @@ def saved_language(path: Path = SETTINGS) -> str | None:
 def app_settings(path: Path = SETTINGS) -> dict:
     """Загальні налаштування програми (мова, оновлення) з ~/.pdfmrc/app.json."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}

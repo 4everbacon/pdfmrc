@@ -35,6 +35,11 @@ Get `pdfmrc-<version>-windows-x64.zip` from [Releases](https://github.com/4everb
 unpack it anywhere and run **pdfmrc-gui.exe**. `pdfmrc.exe` is the command-line version.
 Nothing else needs to be installed.
 
+`pdfmrc-<version>-windows-x64-full.zip` is the same program plus RapidOCR (about 30 MB more), a text
+recognition engine that reads Ukrainian better than Windows without its language pack and needs no administrator
+rights; see [Text recognition](#text-recognition).
+Each build updates itself to the same build.
+
 ## Compressing files
 
 Add files or a folder (or drag them onto `pdfmrc-gui.exe`) and click **Compress**.
@@ -49,6 +54,25 @@ Add files or a folder (or drag them onto `pdfmrc-gui.exe`) and click **Compress*
 - When a scan or compression is done, a window offers **Copy file for email** (then Ctrl+V in an Outlook
   message attaches it, as if copied in Explorer) and **Save as…**. **Copy for email** in the main window does
   the same for the files selected in the list.
+
+## Text recognition
+
+In **⚙ → Text recognition** turn on *Add invisible text to compressed PDFs*: the compressed file then has an
+invisible text layer, so you can search it (Ctrl+F) and copy text out of it. Choose the engine there:
+
+- **Windows** — built into Windows 10/11, under a second per page. Ukrainian needs the Windows OCR language pack,
+  which takes administrator rights once: ⚙ copies the command
+  `Add-WindowsCapability -Online -Name "Language.OCR~~~uk-UA~0.0.1.0"` for PowerShell run as administrator.
+  Without it pdfmrc uses Russian, which reads digits and most Cyrillic but confuses і/ї/є.
+- **RapidOCR** — only in the full build. Reads Ukrainian better than Windows without the language pack
+  (it still mixes up і/и and ї/й now and then), needs no administrator rights, but is slow: 5–20 seconds per page. ⚙ downloads its 8 MB model for Ukrainian (PaddleOCR `eslav_PP-OCRv5_rec_mobile`,
+  checked by SHA-256) into `%USERPROFILE%\.pdfmrc\ocr`, or installs the same file you downloaded elsewhere.
+- **Tesseract** — if you installed it yourself.
+- **Automatic** picks Windows with Ukrainian, then Tesseract, then Windows without Ukrainian (a fast text layer
+  matters more for long documents), then RapidOCR. Without Ukrainian, the Windows layer finds numbers and most
+  words, but not words it misread.
+
+Pages saved sideways with a rotation flag are recognized as they are shown on screen.
 
 ## Scanning
 
@@ -102,7 +126,9 @@ Existing results are not overwritten without `--overwrite`.
 | `--threshold` | text weight, 5–95, default 65. Below 60 is risky: commas start to look like periods |
 | `--sat-threshold` | from which saturation ink counts as colored, default 45 |
 | `--jbig2` | lossless JBIG2 via jbig2enc; CCITT G4 if it is missing |
-| `--ocr`, `--ocr-lang` | invisible text layer via Tesseract, default `ukr+eng` |
+| `--ocr` | invisible text layer (search and copy text) |
+| `--ocr-engine` | `auto`, `windows`, `rapid` or `tesseract`; default as chosen in ⚙ |
+| `--ocr-lang` | Tesseract languages, default `ukr+eng` |
 | `--report` | HTML comparison next to the result (it contains page images) |
 | `--lang` | `uk` or `en`; default: the system language |
 | `--jobs` | number of processes, default: number of cores, fewer if free memory is short (about 0.8 GB each) |
@@ -150,6 +176,9 @@ python -m venv .venv
 ```
 
 Executables: `pip install -e .[exe]`, then `powershell -ExecutionPolicy Bypass -File packaging\build.ps1`.
+The full build with RapidOCR: `pip install -e .[exe,ocr]`, then the same script with `-Full`.
+
+`pdfmrc/glyphless.ttf` (the empty font of the text layer) is made by `packaging/make_glyphless_font.py`.
 
 ## Translations
 
@@ -167,7 +196,8 @@ git push origin v0.3.0
 ```
 
 GitHub Actions runs the tests, builds the executables and publishes the release with the notes from the changelog.
-Installed copies update themselves from the asset named `pdfmrc-<version>-windows-x64.zip` with the top folder
+Installed copies update themselves from the asset named `pdfmrc-<version>-windows-x64.zip` (the full build from
+`pdfmrc-<version>-windows-x64-full.zip`) with the top folder
 `pdfmrc/` and start the new `pdfmrc-gui.exe --apply-update <folder> <pid>`: keep the name, the layout and that
 option, or older versions will not be able to update.
 
