@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.2.2 — 2026-12-14
 
 ### Added
 - Self-update: click the "new version" link, then Update. pdfmrc downloads the release archive from GitHub,
   checks its SHA-256, closes, replaces its folder and reopens. Your edited `presets.toml` and other files of yours
   in the program folder are kept; if the folder is in use, the old version stays untouched.
+  Versions up to 0.2.1 cannot update themselves: unpack this one by hand once, later updates are automatic.
 - After scanning or compressing, a window offers to copy the file for an email (Ctrl+V in Outlook attaches it)
   or to save it elsewhere. Also a "Copy for email" button in the main window; the window can be turned off in ⚙.
 - Page preview: the other pages move apart while you drag one; several selected pages move together;
