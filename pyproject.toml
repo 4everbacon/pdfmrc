@@ -32,7 +32,7 @@ pdfmrc-gui = "pdfmrc.gui:main"
 packages = ["pdfmrc"]
 
 [tool.setuptools.package-data]
-pdfmrc = ["presets.toml", "text_direction.onnx"]
+pdfmrc = ["presets.toml", "text_direction.onnx", "locale/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

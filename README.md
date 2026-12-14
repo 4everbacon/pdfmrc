@@ -160,7 +160,7 @@ SSIM не помічає зниклої коми чи перекресленог
 
 ```powershell
 .venv\Scripts\pip install -e .[exe]
-.venv\Scripts\pyinstaller --onefile --console --name pdfmrc --add-data "pdfmrc/presets.toml;pdfmrc" --add-data "pdfmrc/text_direction.onnx;pdfmrc" --collect-submodules skimage.metrics pdfmrc/__main__.py
+.venv\Scripts\pyinstaller --onefile --console --name pdfmrc --add-data "pdfmrc/presets.toml;pdfmrc" --add-data "pdfmrc/text_direction.onnx;pdfmrc" --add-data "pdfmrc/locale;pdfmrc/locale" --collect-submodules skimage.metrics pdfmrc/__main__.py
 ```
 
 Результат: `dist\pdfmrc.exe`. Свій `presets.toml` можна покласти поруч із ним.

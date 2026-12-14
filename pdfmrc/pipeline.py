@@ -20,6 +20,7 @@ import pymupdf
 from skimage.metrics import structural_similarity
 
 from . import ocr as ocr_mod
+from .i18n import _
 from .layers import Params, darkness_image, flatten, split
 from .shapes import draw_rules
 from .pdfbuild import EncodedPage, add_text_layer, encode_layers, replace_page
@@ -200,11 +201,11 @@ def process_page(path: str, mtime: float, index: int, job: Job) -> PageResult:
 def verify(source: Path, result: Path) -> None:
     with pikepdf.open(source) as a, pikepdf.open(result) as b:
         if len(a.pages) != len(b.pages):
-            raise PdfMrcError(f"перевірка: було {len(a.pages)} сторінок, стало {len(b.pages)}")
+            raise PdfMrcError(_("перевірка: було {a} сторінок, стало {b}").format(a=len(a.pages), b=len(b.pages)))
         for i, (p, q) in enumerate(zip(a.pages, b.pages), 1):
             same = all(abs(float(x) - float(y)) < 0.01 for x, y in zip(p.mediabox, q.mediabox))
             if not same or p.get("/Rotate", 0) != q.get("/Rotate", 0):
-                raise PdfMrcError(f"перевірка: змінився розмір сторінки {i}")
+                raise PdfMrcError(_("перевірка: змінився розмір сторінки {i}").format(i=i))
     with pymupdf.open(result) as doc:
         for page in doc:
             page.get_pixmap(dpi=20)
@@ -225,16 +226,16 @@ def compress(source: Path, output: Path, job: Job, pool: Executor | None = None,
     started = time.perf_counter()
     source, output = Path(source), Path(output)
     if source.resolve() == output.resolve():
-        raise PdfMrcError("вихідний файл збігається з вхідним")
+        raise PdfMrcError(_("вихідний файл збігається з вхідним"))
     try:
         with pymupdf.open(source) as doc:
             if not doc.is_pdf:
-                raise PdfMrcError("це не PDF")
+                raise PdfMrcError(_("це не PDF"))
             if doc.needs_pass:
-                raise PdfMrcError("файл захищений паролем")
+                raise PdfMrcError(_("файл захищений паролем"))
             count, signed = len(doc), doc.get_sigflags() > 0
     except (pymupdf.FileDataError, pymupdf.EmptyFileError, pymupdf.FileNotFoundError) as e:
-        raise PdfMrcError(f"не вдалося відкрити: {e}") from e
+        raise PdfMrcError(_("не вдалося відкрити: {e}").format(e=e)) from e
 
     args = [(str(source), source.stat().st_mtime, i, job) for i in range(count)]
     results: list[PageResult] = []
@@ -248,17 +249,21 @@ def compress(source: Path, output: Path, job: Job, pool: Executor | None = None,
 
     warnings = []
     if signed:
-        warnings.append("файл має електронний підпис; після стискання він стане недійсним")
+        warnings.append(_("файл має електронний підпис; після стискання він стане недійсним"))
     notes: dict[str, list[int]] = {}
     for r in results:
         if r.note:
             notes.setdefault(r.note, []).append(r.index + 1)
-    warnings += [f"без змін лишено сторінки {ranges(p)}: {note}" for note, p in notes.items()]
-    for attr, what in (("lost", "зникли"), ("added", "з'явилися зайві")):
+    # Причини приходять із робочих процесів українською, перекладаємо тут.
+    warnings += [_("без змін лишено сторінки {pages}: {note}").format(pages=ranges(p), note=_(note))
+                 for note, p in notes.items()]
+    for attr, text in (("lost", "можливо, зникли дрібні елементи ({n}) на сторінках {pages}; перегляньте їх"),
+                       ("added", "можливо, з'явилися зайві дрібні елементи ({n}) на сторінках {pages}; "
+                                 "перегляньте їх")):
         hit = [r for r in results if getattr(r, attr)]
         if hit:
-            warnings.append(f"можливо, {what} дрібні елементи ({sum(getattr(r, attr) for r in hit)}) "
-                            f"на сторінках {ranges([r.index + 1 for r in hit])}; перегляньте їх")
+            warnings.append(_(text).format(n=sum(getattr(r, attr) for r in hit),
+                                           pages=ranges([r.index + 1 for r in hit])))
 
     output.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix=".pdfmrc_", dir=output.parent)
@@ -276,11 +281,12 @@ def compress(source: Path, output: Path, job: Job, pool: Executor | None = None,
         kept = os.path.getsize(tmp) >= before
         if kept:
             shutil.copyfile(source, tmp)
-            warnings.append("стиснутий файл не менший за оригінал, тому збережено копію оригіналу")
+            warnings.append(_("стиснутий файл не менший за оригінал, тому збережено копію оригіналу"))
         try:
             os.replace(tmp, output)
         except PermissionError as e:
-            raise PdfMrcError(f"не вдалося записати {output.name}: закрийте його в переглядачі та спробуйте ще раз") from e
+            raise PdfMrcError(_("не вдалося записати {name}: закрийте його в переглядачі та спробуйте ще раз").format(
+                name=output.name)) from e
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)

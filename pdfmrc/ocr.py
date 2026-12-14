@@ -11,6 +11,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .i18n import _
+
 INSTALL_HINT = (
     "Tesseract не знайдено, тому --ocr недоступний.\n"
     "Встановіть його з https://github.com/UB-Mannheim/tesseract/wiki і позначте мови "
@@ -36,17 +38,17 @@ def check(lang: str) -> str:
     """Повертає шлях до tesseract або пояснює, чого бракує."""
     exe = find_tesseract()
     if not exe:
-        raise OcrUnavailable(INSTALL_HINT)
+        raise OcrUnavailable(_(INSTALL_HINT))
     try:
         out = subprocess.run([exe, "--list-langs"], capture_output=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise OcrUnavailable(f"Tesseract не запускається ({exe}): {e}") from e
+        raise OcrUnavailable(_("Tesseract не запускається ({exe}): {e}").format(exe=exe, e=e)) from e
     have = set((out.stdout + out.stderr).decode("utf-8", "replace").split())
     missing = [x for x in lang.split("+") if x not in have]
     if missing:
         raise OcrUnavailable(
-            f"У Tesseract немає мовних даних: {', '.join(missing)}. Додайте файли "
-            f"{', '.join(m + '.traineddata' for m in missing)} у папку tessdata або змініть --ocr-lang.")
+            _("У Tesseract немає мовних даних: {langs}. Додайте файли {files} у папку tessdata або змініть "
+              "--ocr-lang.").format(langs=", ".join(missing), files=", ".join(m + ".traineddata" for m in missing)))
     return exe
 
 

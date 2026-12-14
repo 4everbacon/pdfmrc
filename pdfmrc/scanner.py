@@ -181,8 +181,9 @@ def region(settings: ScanSettings, caps: SourceCaps) -> tuple[int, int]:
     w, h = (long, short) if settings.landscape else (short, long)
     # Апарат округлює свої межі вниз, тож кілька одиниць різниці не заважають.
     if w > caps.max_width + 10 or h > caps.max_height + 10:
-        side = "довгим" if settings.landscape else "коротким"
-        raise ScanError(f"{settings.paper} {side} краєм уперед не вміщується в цей сканер. Змініть орієнтацію.")
+        text = (_("{paper} довгим краєм уперед не вміщується в цей сканер. Змініть орієнтацію.") if settings.landscape
+                else _("{paper} коротким краєм уперед не вміщується в цей сканер. Змініть орієнтацію."))
+        raise ScanError(text.format(paper=settings.paper))
     return min(w, caps.max_width), min(h, caps.max_height)
 
 
@@ -256,11 +257,14 @@ class Scanner:
         if self.base:
             return
         host = f"[{self.host}]" if ":" in self.host else self.host
+        answered = False
         for scheme in self.schemes:
             self.base = f"{scheme}://{host}" + (f":{self.port}" if self.port else "")
             try:
-                if self._request("GET", f"{self.root}/ScannerStatus", timeout=min(6, self.timeout))[0] in (200, 401, 503):
+                code = self._request("GET", f"{self.root}/ScannerStatus", timeout=min(6, self.timeout))[0]
+                if code in (200, 401, 503):
                     return
+                answered = True
             except ssl.SSLCertVerificationError as e:
                 self.base = None
                 raise ScanError(_("сертифікат сканера {host} не пройшов перевірку. Вимкніть перевірку сертифіката "
@@ -268,6 +272,11 @@ class Scanner:
             except (OSError, urllib.error.URLError):
                 pass
         self.base = None
+        if answered:
+            # Вебінтерфейс є, а служби сканування немає: найчастіше її вимкнено в налаштуваннях апарата.
+            raise ScanError(_("апарат {host} відповідає, але сканування через мережу (eSCL) у ньому вимкнене. "
+                              "Увімкніть AirPrint або Mopria сканування у вебінтерфейсі апарата (потрібні права "
+                              "адміністратора) або перевірте шлях eSCL у параметрах сканера.").format(host=self.host))
         raise ScanError(_("сканер {host} не відповідає. Перевірте адресу, мережу й чи ввімкнено в апараті "
                           "eSCL (AirScan).").format(host=self.host))
 
@@ -275,11 +284,11 @@ class Scanner:
         self._connect()
         code, _hdr, body = self._call("GET", f"{self.root}/ScannerCapabilities")
         if code != 200:
-            raise ScanError(f"сканер не повідомив свої можливості (код {code})")
+            raise ScanError(_("сканер не повідомив свої можливості (код {code})").format(code=code))
         try:
             return parse_capabilities(body)
         except (ET.ParseError, ValueError) as e:
-            raise ScanError(f"незрозуміла відповідь сканера: {e}") from e
+            raise ScanError(_("незрозуміла відповідь сканера: {e}").format(e=e)) from e
 
     def status(self) -> tuple[str, str]:
         """(стан апарата, стан автоподавача)."""
@@ -297,33 +306,33 @@ class Scanner:
         try:
             return self._request(*args, **kwargs)
         except (socket.timeout, TimeoutError) as e:
-            raise ScanError("сканер перестав відповідати") from e
+            raise ScanError(_("сканер перестав відповідати")) from e
         except (OSError, urllib.error.URLError) as e:
-            raise ScanError(f"зв'язок зі сканером перервано: {getattr(e, 'reason', e)}") from e
+            raise ScanError(_("зв'язок зі сканером перервано: {e}").format(e=getattr(e, "reason", e))) from e
 
     def scan(self, s: ScanSettings, caps: ScannerCaps, output: Path,
              progress: Callable[[int], None] | None = None, stop: threading.Event | None = None) -> ScanResult:
         """Сканує всі аркуші з лотка (або один зі скла) в один PDF."""
         stop = stop or threading.Event()
         if caps.source(s) is None:
-            raise ScanError("сканер не підтримує це джерело паперу")
+            raise ScanError(_("сканер не підтримує це джерело паперу"))
         body = settings_xml(s, caps)
         state, adf = self.status()
         if s.source == "feeder":
             if adf in ADF_PROBLEMS:
-                raise ScanError(f"автоподавач: {ADF_PROBLEMS[adf]}")
+                raise ScanError(_("автоподавач: {problem}").format(problem=_(ADF_PROBLEMS[adf])))
             if adf == "ScannerAdfEmpty":
-                raise ScanError("в автоподавачі немає паперу")
+                raise ScanError(_("в автоподавачі немає паперу"))
         if state == "Processing":
-            raise ScanError("сканер зайнятий іншим завданням, спробуйте трохи згодом")
+            raise ScanError(_("сканер зайнятий іншим завданням, спробуйте трохи згодом"))
         code, headers, _body = self._call("POST", f"{self.root}/ScanJobs", body, timeout=max(60, self.timeout))
         if code != 201 or not headers.get("Location"):
-            raise ScanError({
+            raise ScanError(_({
                 401: "сканер вимагає входу. Дозвольте сканування без входу в налаштуваннях апарата",
                 403: "сканування заборонено в налаштуваннях апарата",
                 409: "сканер не прийняв ці параметри",
                 503: "сканер зайнятий, спробуйте трохи згодом",
-            }.get(code, f"сканер відхилив завдання (код {code})"))
+            }.get(code, "сканер відхилив завдання (код {code})")).format(code=code))
         # Апарат може вказати в адресі своє ім'я або http, тому беремо лише шлях.
         job = urllib.parse.urlsplit(headers["Location"]).path.rstrip("/")
 
@@ -336,7 +345,7 @@ class Scanner:
                 except ScanError as e:
                     if not len(pdf):
                         raise
-                    warning = f"{e}; збережено сторінок: {len(pdf)}"
+                    warning = _("{error}; збережено сторінок: {n}").format(error=e, n=len(pdf))
                     break
                 if data is None:
                     finished = True
@@ -347,18 +356,21 @@ class Scanner:
             if finished and s.source == "feeder":
                 adf = self._quiet_adf_state()
                 if adf in ADF_PROBLEMS:
-                    warning = f"автоподавач: {ADF_PROBLEMS[adf]}; перевірте, чи всі сторінки на місці"
+                    warning = _("автоподавач: {problem}; перевірте, чи всі сторінки на місці").format(
+                        problem=_(ADF_PROBLEMS[adf]))
         finally:
             if not finished:
                 self._cancel(job)
         if len(pdf) and not warning and s.source == "feeder" and fed_other_way(pdf, s):
-            side = "довгим" if not s.landscape else "коротким"
-            warning = (f"схоже, аркуші лежали {side} краєм уперед, тому текст зрізано. "
-                       "Змініть «Орієнтацію аркуша» й відскануйте ще раз")
+            warning = (_("схоже, аркуші лежали довгим краєм уперед, тому текст зрізано. "
+                         "Змініть «Орієнтацію аркуша» й відскануйте ще раз") if not s.landscape else
+                       _("схоже, аркуші лежали коротким краєм уперед, тому текст зрізано. "
+                         "Змініть «Орієнтацію аркуша» й відскануйте ще раз"))
         if not len(pdf):
-            raise ScanError("сканування зупинено" if stop.is_set() else warning or "сканер не віддав жодної сторінки")
+            raise ScanError(_("сканування зупинено") if stop.is_set() else
+                            warning or _("сканер не віддав жодної сторінки"))
         if stop.is_set():
-            warning = f"сканування зупинено; збережено сторінок: {len(pdf)}"
+            warning = _("сканування зупинено; збережено сторінок: {n}").format(n=len(pdf))
         output.parent.mkdir(parents=True, exist_ok=True)
         pages = len(pdf)
         pdf.save(output, garbage=3)
@@ -374,15 +386,15 @@ class Scanner:
             if code in (404, 410):
                 return None
             if code != 503:
-                raise ScanError(f"сканер перервав завдання (код {code})")
+                raise ScanError(_("сканер перервав завдання (код {code})").format(code=code))
             if time.monotonic() > deadline:
-                raise ScanError("сканер не віддав сторінку вчасно")
+                raise ScanError(_("сканер не віддав сторінку вчасно"))
             try:
                 pause = float(headers.get("Retry-After") or 1)
             except ValueError:
                 pause = 1
             if stop.wait(min(max(pause, 0.5), 5)):
-                raise ScanError("сканування зупинено")
+                raise ScanError(_("сканування зупинено"))
 
     def _quiet_adf_state(self) -> str:
         try:
@@ -507,7 +519,7 @@ def _append(pdf: pymupdf.Document, data: bytes, s: ScanSettings) -> None:
             page = pdf.new_page(width=pix.width * 72 / s.dpi, height=pix.height * 72 / s.dpi)
             page.insert_image(page.rect, stream=data)
     except (RuntimeError, ValueError) as e:
-        raise ScanError(f"пошкоджена сторінка від сканера: {e}") from e
+        raise ScanError(_("пошкоджена сторінка від сканера: {e}").format(e=e)) from e
     for i in range(first, len(pdf)):
         back = s.source == "feeder" and s.duplex and s.flip_back and i % 2 == 1
         turn = s.rotate
