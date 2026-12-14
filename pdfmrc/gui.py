@@ -12,7 +12,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import i18n, updates
+from . import clipboard, i18n, result_dialog, updates
 from .cli import format_percent, format_size
 from .i18n import _
 from .pipeline import SSIM_WARN, FileResult, Job, compress, default_jobs, init_worker
@@ -70,6 +70,7 @@ class App:
         self.root = root
         self.events: queue.Queue = queue.Queue()
         self.stop = threading.Event()
+        self.finished: list[Path] = []          # що стиснуто за останній запуск, для вікна «Готово»
         self.worker: threading.Thread | None = None
         self.details: dict[str, str] = {}
         self.outputs: dict[str, Path] = {}
@@ -146,8 +147,10 @@ class App:
         self.progress.grid(row=0, column=0, sticky="ew", padx=(0, 10))
         self.open_btn = ttk.Button(foot, text=_("Відкрити папку"), command=self.open_folder, state="disabled")
         self.open_btn.grid(row=0, column=1, padx=(0, 6))
+        self.copy_btn = ttk.Button(foot, text=_("Копіювати для листа"), command=self.copy_files)
+        self.copy_btn.grid(row=0, column=2, padx=(0, 6))
         self.run_btn = ttk.Button(foot, text=_("Стиснути"), command=self.run_or_stop)
-        self.run_btn.grid(row=0, column=2)
+        self.run_btn.grid(row=0, column=3)
 
         self.add(paths)
         if App.update:
@@ -231,6 +234,9 @@ class App:
         self.add([path])
         if squeeze and not self.worker:
             self.run_or_stop()
+        elif result_dialog.enabled():
+            # Без стискання файл уже готовий: одразу пропонуємо скопіювати його в лист чи зберегти.
+            result_dialog.ResultDialog(self.root, [path], _("Скан готовий"))
 
     def pick_out(self) -> None:
         if d := filedialog.askdirectory(title=_("Куди зберігати результати")):
@@ -258,6 +264,23 @@ class App:
     def open_result(self, event) -> None:
         if (out := self.outputs.get(self.tree.identify_row(event.y))) and out.exists():
             os.startfile(out)
+
+    def chosen_files(self) -> list[Path]:
+        """Вибрані в списку файли (стиснуті, якщо вже готові); без вибору — усі результати."""
+        items = self.tree.selection() or tuple(self.outputs)
+        return [p for p in (self.outputs.get(i, Path(i)) for i in items) if p.exists()]
+
+    def copy_files(self) -> None:
+        files = self.chosen_files()
+        if not files:
+            self.say(_("Виберіть у списку файл, який треба вкласти в лист."))
+            return
+        try:
+            clipboard.copy_files(files, owner=result_dialog.owner_of(self.root))
+        except OSError as e:
+            messagebox.showerror(_("Помилка"), _("Не вдалося скопіювати: {e}").format(e=e))
+            return
+        self.say(_("Скопійовано файлів: {n}. Відкрийте лист і натисніть Ctrl+V.").format(n=len(files)))
 
     def open_folder(self) -> None:
         if self.outputs:
@@ -290,6 +313,7 @@ class App:
             messagebox.showerror(_("Профіль"), str(e))
             return
         self.stop.clear()
+        self.finished = []
         self.lock(True)
         self.progress.configure(maximum=len(items), value=0)
         self.worker = threading.Thread(target=self.work, args=(items, Job(params), self.report.get()), daemon=True)
@@ -348,6 +372,7 @@ class App:
             elif kind == "done":
                 item, r = data
                 self.outputs[item] = r.output
+                self.finished.append(r.output)
                 self.details[item] = describe(r)
                 self.tree.set(item, "after", format_size(r.size_after))
                 change = format_percent(r.size_before, r.size_after)
@@ -370,6 +395,8 @@ class App:
                 self.lock(False)
                 if not self.stop.is_set():
                     self.progress.configure(value=self.progress.cget("maximum"))
+                    if self.finished and result_dialog.enabled():
+                        result_dialog.ResultDialog(self.root, self.finished, _("Стискання завершено"))
         self.root.after(100, self.poll)
 
     def close(self) -> None:

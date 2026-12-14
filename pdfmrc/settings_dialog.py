@@ -9,7 +9,7 @@ import webbrowser
 from tkinter import ttk
 from typing import Callable
 
-from . import __version__, i18n, updates
+from . import __version__, i18n, result_dialog, updates
 from .i18n import _
 
 
@@ -33,11 +33,18 @@ class SettingsDialog:
         box.pack(fill="both", expand=True)
         box.columnconfigure(1, weight=1)
 
-        ttk.Label(box, text=_("Мова програми й звіту:")).grid(row=0, column=0, sticky="w", padx=(0, 10))
-        self.language = ttk.Combobox(box, state="readonly", width=16, values=list(i18n.LANGUAGES.values()))
+        general = ttk.Frame(box)
+        general.grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(general, text=_("Мова програми й звіту:")).grid(row=0, column=0, sticky="w", padx=(0, 10))
+        self.language = ttk.Combobox(general, state="readonly", width=16, values=list(i18n.LANGUAGES.values()))
         self.language.current(list(i18n.LANGUAGES).index(i18n.current()))
         self.language.bind("<<ComboboxSelected>>", lambda e: self.language_chosen())
         self.language.grid(row=0, column=1, sticky="w")
+        self.offer = tk.BooleanVar(value=result_dialog.enabled())
+        ttk.Checkbutton(general, text=_("Після сканування й стискання пропонувати скопіювати файл для листа "
+                                        "або зберегти"), variable=self.offer,
+                        command=lambda: self.remember(result_dialog.SETTING, self.offer.get())).grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=(10, 0))
 
         ttk.Separator(box).grid(row=1, column=0, columnspan=2, sticky="ew", pady=12)
         ttk.Label(box, text=_("Версія:")).grid(row=2, column=0, sticky="w")
@@ -74,8 +81,12 @@ class SettingsDialog:
         self.on_language(code)
 
     def auto_changed(self) -> None:
+        self.remember("check_updates", self.auto.get())
+
+    @staticmethod
+    def remember(key: str, value) -> None:
         try:
-            i18n.save_app_setting("check_updates", self.auto.get())
+            i18n.save_app_setting(key, value)
         except OSError:
             pass
 
