@@ -21,9 +21,11 @@ def link(parent, text: str, url: str) -> ttk.Label:
 
 
 class SettingsDialog:
-    def __init__(self, parent, on_language: Callable[[str], bool]):
-        """on_language(код) змінює мову програми; False означає, що зараз не можна."""
-        self.on_language = on_language
+    def __init__(self, parent, on_language: Callable[[str], bool],
+                 on_update: Callable[[updates.Release], None] | None = None):
+        """on_language(код) змінює мову програми; False означає, що зараз не можна.
+        on_update(випуск) відкриває вікно оновлення."""
+        self.on_language, self.on_update = on_language, on_update
         self.events: queue.Queue = queue.Queue()
         win = self.win = tk.Toplevel(parent)
         win.title(_("Налаштування"))
@@ -106,7 +108,10 @@ class SettingsDialog:
             if w is not self.status:
                 w.destroy()
         self.status.configure(text=text)
-        if release:
+        if release and self.on_update:
+            ttk.Button(self.result, text=_("Оновити…"),
+                       command=lambda: (self.close(), self.on_update(release))).pack(side="left", padx=(8, 0))
+        elif release:
             link(self.result, _("Завантажити"), release.url).pack(side="left", padx=(8, 0))
 
     def poll(self) -> None:

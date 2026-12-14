@@ -19,6 +19,15 @@ def enabled() -> bool:
     return bool(i18n.app_settings().get(SETTING, True))
 
 
+def center(win, parent) -> None:
+    """Ставить вікно над серединою батьківського."""
+    win.update_idletasks()
+    x = parent.winfo_rootx() + (parent.winfo_width() - win.winfo_width()) // 2
+    y = parent.winfo_rooty() + (parent.winfo_height() - win.winfo_height()) // 3
+    win.geometry(f"+{max(0, x)}+{max(0, y)}")
+    win.lift()
+
+
 def owner_of(widget) -> int | None:
     """HWND верхнього вікна Tk: власник буфера обміну."""
     try:
@@ -73,11 +82,7 @@ class ResultDialog:
         win.bind("<Escape>", lambda e: self.close())
         win.bind("<Return>", lambda e: self.copy())
         win.transient(parent)
-        win.update_idletasks()
-        x = parent.winfo_rootx() + (parent.winfo_width() - win.winfo_width()) // 2
-        y = parent.winfo_rooty() + (parent.winfo_height() - win.winfo_height()) // 3
-        win.geometry(f"+{max(0, x)}+{max(0, y)}")
-        win.lift()
+        center(win, parent)
         copy.focus_set()
 
     def say(self, text: str, error: bool = False) -> None:

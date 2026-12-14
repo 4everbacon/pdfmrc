@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Self-update: click the "new version" link, then Update. pdfmrc downloads the release archive from GitHub,
+  checks its SHA-256, closes, replaces its folder and reopens. Your edited `presets.toml` and other files of yours
+  in the program folder are kept; if the folder is in use, the old version stays untouched.
+- After scanning or compressing, a window offers to copy the file for an email (Ctrl+V in Outlook attaches it)
+  or to save it elsewhere. Also a "Copy for email" button in the main window; the window can be turned off in ⚙.
+- Page preview: the other pages move apart while you drag one; several selected pages move together;
+  a full-screen strip with large pages and thumbnails beside them.
+
+### Changed
+- Ctrl+A, Ctrl+R and Ctrl+L in the preview work with any keyboard layout. Arrow keys move between pages,
+  Shift+arrows extend the selection, Ctrl+arrows move the selected pages.
+
 ## 0.2.1 — 2026-12-14
 
 ### Fixed

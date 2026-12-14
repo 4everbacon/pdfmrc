@@ -12,7 +12,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import clipboard, i18n, result_dialog, updates
+from . import clipboard, i18n, result_dialog, selfupdate, update_dialog, updates
 from .cli import format_percent, format_size
 from .i18n import _
 from .pipeline import SSIM_WARN, FileResult, Job, compress, default_jobs, init_worker
@@ -20,6 +20,7 @@ from .presets import PresetError, load_presets, make_params
 from .report import write_report
 from .scan_dialog import ScanDialog
 from .settings_dialog import SettingsDialog, link
+from .update_dialog import UpdateDialog
 
 HINTS = {
     "balanced": "рекомендовано: чіткий текст, 300 dpi",
@@ -100,6 +101,7 @@ class App:
         self.update_bar.pack(side="right", padx=(0, 10))
         self.scan_dialog: ScanDialog | None = None
         self.settings_dialog: SettingsDialog | None = None
+        self.update_dialog: UpdateDialog | None = None
 
         table = ttk.Frame(box)
         table.grid(row=1, column=0, sticky="nsew")
@@ -166,7 +168,7 @@ class App:
         if self.settings_dialog and self.settings_dialog.win.winfo_exists():
             self.settings_dialog.win.lift()
         else:
-            self.settings_dialog = SettingsDialog(self.root, self.change_language)
+            self.settings_dialog = SettingsDialog(self.root, self.change_language, self.open_update)
 
     def check_update(self) -> None:
         try:
@@ -180,8 +182,28 @@ class App:
         App.update = release
         for w in self.update_bar.winfo_children():
             w.destroy()
-        link(self.update_bar, _("Доступна версія {version}").format(version=release.version),
-             release.url).pack(side="left")
+        label = link(self.update_bar, _("Доступна версія {version}").format(version=release.version), release.url)
+        label.unbind("<Button-1>")
+        label.bind("<Button-1>", lambda e: self.open_update(release))
+        label.pack(side="left")
+
+    def open_update(self, release: updates.Release) -> None:
+        if self.update_dialog and self.update_dialog.win.winfo_exists():
+            self.update_dialog.win.lift()
+        else:
+            self.update_dialog = UpdateDialog(self.root, release, self.can_restart, self.restart_for_update)
+
+    def can_restart(self) -> bool:
+        if self.worker or (self.scan_dialog and self.scan_dialog.win.winfo_exists() and self.scan_dialog.busy):
+            messagebox.showinfo(_("Оновлення pdfmrc"), _("Дочекайтеся кінця стискання чи сканування, тоді "
+                                                         "оновіть програму."))
+            return False
+        return True
+
+    def restart_for_update(self) -> None:
+        """Нова версія чекає, поки ця закриється, і лише тоді замінює папку."""
+        self.closed = True
+        self.root.destroy()
 
     # --- список файлів
 
@@ -420,6 +442,9 @@ def main() -> None:
         import ctypes
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     i18n.init()
+    if update_dialog.handle_argv(sys.argv[1:]):
+        return
+    selfupdate.cleanup()
     root = tk.Tk()
     try:
         App(root, sys.argv[1:])

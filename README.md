@@ -28,7 +28,13 @@ Add files or a folder (or drag them onto `pdfmrc-gui.exe`) and click **Compress*
 - The result is saved next to the original with `_mrc` added to the name, or into a folder you choose.
 - Click a row to see details and warnings; double-click opens the compressed file.
 - **⚙** (top right) holds the language, the version, the update check and links to this page.
-  pdfmrc checks for a new version once a day and shows a link next to ⚙; it never downloads anything by itself.
+  pdfmrc checks for a new version once a day and shows a link next to ⚙. Click it, then **Update**: pdfmrc
+  downloads the release from GitHub, checks its SHA-256, closes and reopens already updated. Your edited
+  `presets.toml` and any files of yours in the program folder are kept. Nothing is downloaded until you click
+  **Update**. Versions before 0.2.2 cannot update themselves: unpack 0.2.2 once by hand.
+- When a scan or compression is done, a window offers **Copy file for email** (then Ctrl+V in an Outlook
+  message attaches it, as if copied in Explorer) and **Save as…**. **Copy for email** in the main window does
+  the same for the files selected in the list.
 
 ## Scanning
 
@@ -41,7 +47,10 @@ paper size.
   address ranges (devices in other subnets are found this way). *Add…* takes an address manually. For each device you can set
   the protocol (auto, eSCL over HTTPS or HTTP, WSD), port, eSCL path, certificate check, legacy TLS ciphers and timeout.
   Scan settings are remembered per device.
-- **Preview.** Before saving you see all pages: drag to reorder, rotate, delete, double-click to zoom.
+- **Preview.** Before saving you see all pages. Drag one and the others move apart to make room; Ctrl+click,
+  Shift+click and Ctrl+A select several to move, rotate (Ctrl+R / Ctrl+L) or delete at once.
+  **Full-screen strip** shows the pages large one under another with the thumbnails beside them;
+  double-click a thumbnail to open it there.
 - **Automatic rotation** turns portrait and landscape pages from one stack upright and turns pages that were
   fed upside down. The text direction is detected by a small neural network from PaddleOCR running on OpenCV.
 - Leave the device sliders at their defaults (**Defaults** button): on a Xerox VersaLink C7020, contrast +1 and
@@ -144,6 +153,9 @@ git push origin v0.3.0
 ```
 
 GitHub Actions runs the tests, builds the executables and publishes the release with the notes from the changelog.
+Installed copies update themselves from the asset named `pdfmrc-<version>-windows-x64.zip` with the top folder
+`pdfmrc/` and start the new `pdfmrc-gui.exe --apply-update <folder> <pid>`: keep the name, the layout and that
+option, or older versions will not be able to update.
 
 ## License
 
