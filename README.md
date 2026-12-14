@@ -15,6 +15,20 @@ pdfmrc uses MRC (mixed raster content): every page is split into layers that are
 A 37-page 200 dpi scan of 16.4 MB becomes 2.0 MB; a 4-page color table of 3 MB becomes 238 KB.
 The original files are never changed.
 
+## Screenshots
+
+| Compressing | Scanning |
+|---|---|
+| ![Main window after compressing](docs/screenshots/en/main.png) | ![Scan window](docs/screenshots/en/scan.png) |
+
+![Reordering pages: the others move apart while a page is dragged](docs/screenshots/en/preview_drag.png)
+
+![Full-screen strip: large pages with thumbnails beside them](docs/screenshots/en/preview_strip.png)
+
+![When the file is ready: copy it for an email or save it elsewhere](docs/screenshots/en/done.png)
+
+The screenshots show a made-up demo document.
+
 ## Download
 
 Get `pdfmrc-<version>-windows-x64.zip` from [Releases](https://github.com/4everbacon/pdfmrc/releases),
