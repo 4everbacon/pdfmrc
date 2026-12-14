@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-14
 
 ### Added
 - Text recognition: an invisible text layer in compressed PDFs, so they can be searched and copied from.
@@ -8,6 +8,7 @@
   RapidOCR (reads Ukrainian better than Windows without the language pack, no administrator rights, slow; full build only, its model downloads from ⚙
   or installs from a file) and Tesseract. `--ocr-engine` on the command line.
 - The full build `pdfmrc-<version>-windows-x64-full.zip` with RapidOCR. It updates itself to the full build.
+  To switch from the regular build, download the full one once by hand and unpack it over the old folder.
 
 ### Changed
 - `--ocr` no longer needs Tesseract: by default it uses the engine chosen in ⚙ (automatic: Windows with Ukrainian,
