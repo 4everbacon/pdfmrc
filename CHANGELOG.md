@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 — 2026-12-14
 
 ### Fixed
 - Scanners in the office network are reachable while a full-tunnel VPN (OpenConnect and the like) is on:
