@@ -1,0 +1,433 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+
+<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:wsd="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:wsdp="http://schemas.xmlsoap.org/ws/2006/02/devprof" xmlns:wse="http://schemas.xmlsoap.org/ws/2004/08/eventing" xmlns:wsx="http://schemas.xmlsoap.org/ws/2004/09/mex" xmlns:wxf="http://schemas.xmlsoap.org/ws/2004/09/transfer" xmlns:wprt="http://schemas.microsoft.com/windows/2006/08/wdp/print" xmlns:sca="http://schemas.microsoft.com/windows/2006/08/wdp/scan" xmlns:xop="http://www.w3.org/2004/08/xop/include" xmlns:pnpx="http://schemas.microsoft.com/windows/pnpx/2005/10">
+
+  <soap:Header>
+
+    <wsa:MessageID>urn:uuid:00000000-0000-0000-0000-000000000000</wsa:MessageID>
+
+    <wsa:RelatesTo>urn:uuid:00000000-0000-0000-0000-000000000000</wsa:RelatesTo>
+
+    <wsa:To>http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</wsa:To>
+
+    <wsa:Action>http://schemas.microsoft.com/windows/2006/08/wdp/scan/GetScannerElementsResponse</wsa:Action>
+
+  </soap:Header>
+
+  <soap:Body xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+
+    <sca:GetScannerElementsResponse>
+
+      <sca:ScannerElements>
+
+        <sca:ElementData Name="sca:ScannerDescription" Valid="true">
+
+          <sca:ScannerDescription>
+
+            <sca:ScannerName xml:lang="en-us">Office B7035</sca:ScannerName>
+
+            <sca:ScannerLocation lang="en-us">Office</sca:ScannerLocation>
+
+          </sca:ScannerDescription>
+
+        </sca:ElementData>
+
+        <sca:ElementData Name="sca:ScannerConfiguration" Valid="true">
+
+          <sca:ScannerConfiguration>
+
+            <sca:DeviceSettings>
+
+              <sca:FormatsSupported>
+
+                <sca:FormatValue>jfif</sca:FormatValue>
+
+                <sca:FormatValue>tiff-single-uncompressed</sca:FormatValue>
+
+                <sca:FormatValue>tiff-single-g4</sca:FormatValue>
+
+                <sca:FormatValue>xps</sca:FormatValue>
+
+              </sca:FormatsSupported>
+
+              <sca:CompressionQualityFactorSupported>
+
+                <sca:MinValue>0</sca:MinValue>
+
+                <sca:MaxValue>100</sca:MaxValue>
+
+              </sca:CompressionQualityFactorSupported>
+
+              <sca:ContentTypesSupported>
+
+                <sca:ContentTypeValue>Text</sca:ContentTypeValue>
+
+                <sca:ContentTypeValue>Photo</sca:ContentTypeValue>
+
+                <sca:ContentTypeValue>Mixed</sca:ContentTypeValue>
+
+              </sca:ContentTypesSupported>
+
+              <sca:DocumentSizeAutoDetectSupported>true</sca:DocumentSizeAutoDetectSupported>
+
+              <sca:AutoExposureSupported>true</sca:AutoExposureSupported>
+
+              <sca:BrightnessSupported>true</sca:BrightnessSupported>
+
+              <sca:ContrastSupported>true</sca:ContrastSupported>
+
+              <sca:ScalingRangeSupported>
+
+                <sca:ScalingWidth>
+
+                  <sca:MinValue>100</sca:MinValue>
+
+                  <sca:MaxValue>100</sca:MaxValue>
+
+                </sca:ScalingWidth>
+
+                <sca:ScalingHeight>
+
+                  <sca:MinValue>100</sca:MinValue>
+
+                  <sca:MaxValue>100</sca:MaxValue>
+
+                </sca:ScalingHeight>
+
+              </sca:ScalingRangeSupported>
+
+              <sca:RotationsSupported>
+
+                <sca:RotationValue>0</sca:RotationValue>
+
+              </sca:RotationsSupported>
+
+            </sca:DeviceSettings>
+
+            <sca:Platen>
+
+              <sca:PlatenOpticalResolution>
+
+                <sca:Width>600</sca:Width>
+
+                <sca:Height>600</sca:Height>
+
+              </sca:PlatenOpticalResolution>
+
+              <sca:PlatenResolutions>
+
+                <sca:Widths>
+
+                  <sca:Width>200</sca:Width>
+
+                  <sca:Width>300</sca:Width>
+
+                  <sca:Width>400</sca:Width>
+
+                  <sca:Width>600</sca:Width>
+
+                </sca:Widths>
+
+                <sca:Heights>
+
+                  <sca:Height>200</sca:Height>
+
+                  <sca:Height>300</sca:Height>
+
+                  <sca:Height>400</sca:Height>
+
+                  <sca:Height>600</sca:Height>
+
+                </sca:Heights>
+
+              </sca:PlatenResolutions>
+
+              <sca:PlatenColor>
+
+                <sca:ColorEntry>BlackAndWhite1</sca:ColorEntry>
+
+                <sca:ColorEntry>Grayscale8</sca:ColorEntry>
+
+                <sca:ColorEntry>RGB24</sca:ColorEntry>
+
+              </sca:PlatenColor>
+
+              <sca:PlatenMinimumSize>
+
+                <sca:Width>591</sca:Width>
+
+                <sca:Height>591</sca:Height>
+
+              </sca:PlatenMinimumSize>
+
+              <sca:PlatenMaximumSize>
+
+                <sca:Width>11693</sca:Width>
+
+                <sca:Height>17008</sca:Height>
+
+              </sca:PlatenMaximumSize>
+
+            </sca:Platen>
+
+            <sca:ADF>
+
+              <sca:ADFSupportsDuplex>true</sca:ADFSupportsDuplex>
+
+              <sca:ADFFront>
+
+                <sca:ADFOpticalResolution>
+
+                  <sca:Width>600</sca:Width>
+
+                  <sca:Height>600</sca:Height>
+
+                </sca:ADFOpticalResolution>
+
+                <sca:ADFResolutions>
+
+                  <sca:Widths>
+
+                    <sca:Width>200</sca:Width>
+
+                    <sca:Width>300</sca:Width>
+
+                    <sca:Width>400</sca:Width>
+
+                    <sca:Width>600</sca:Width>
+
+                  </sca:Widths>
+
+                  <sca:Heights>
+
+                    <sca:Height>200</sca:Height>
+
+                    <sca:Height>300</sca:Height>
+
+                    <sca:Height>400</sca:Height>
+
+                    <sca:Height>600</sca:Height>
+
+                  </sca:Heights>
+
+                </sca:ADFResolutions>
+
+                <sca:ADFColor>
+
+                  <sca:ColorEntry>BlackAndWhite1</sca:ColorEntry>
+
+                  <sca:ColorEntry>Grayscale8</sca:ColorEntry>
+
+                  <sca:ColorEntry>RGB24</sca:ColorEntry>
+
+                </sca:ADFColor>
+
+                <sca:ADFMinimumSize>
+
+                  <sca:Width>591</sca:Width>
+
+                  <sca:Height>591</sca:Height>
+
+                </sca:ADFMinimumSize>
+
+                <sca:ADFMaximumSize>
+
+                  <sca:Width>11693</sca:Width>
+
+                  <sca:Height>17008</sca:Height>
+
+                </sca:ADFMaximumSize>
+
+              </sca:ADFFront>
+
+              <sca:ADFBack>
+
+                <sca:ADFOpticalResolution>
+
+                  <sca:Width>600</sca:Width>
+
+                  <sca:Height>600</sca:Height>
+
+                </sca:ADFOpticalResolution>
+
+                <sca:ADFResolutions>
+
+                  <sca:Widths>
+
+                    <sca:Width>200</sca:Width>
+
+                    <sca:Width>300</sca:Width>
+
+                    <sca:Width>400</sca:Width>
+
+                    <sca:Width>600</sca:Width>
+
+                  </sca:Widths>
+
+                  <sca:Heights>
+
+                    <sca:Height>200</sca:Height>
+
+                    <sca:Height>300</sca:Height>
+
+                    <sca:Height>400</sca:Height>
+
+                    <sca:Height>600</sca:Height>
+
+                  </sca:Heights>
+
+                </sca:ADFResolutions>
+
+                <sca:ADFColor>
+
+                  <sca:ColorEntry>BlackAndWhite1</sca:ColorEntry>
+
+                  <sca:ColorEntry>Grayscale8</sca:ColorEntry>
+
+                  <sca:ColorEntry>RGB24</sca:ColorEntry>
+
+                </sca:ADFColor>
+
+                <sca:ADFMinimumSize>
+
+                  <sca:Width>591</sca:Width>
+
+                  <sca:Height>591</sca:Height>
+
+                </sca:ADFMinimumSize>
+
+                <sca:ADFMaximumSize>
+
+                  <sca:Width>11693</sca:Width>
+
+                  <sca:Height>17008</sca:Height>
+
+                </sca:ADFMaximumSize>
+
+              </sca:ADFBack>
+
+            </sca:ADF>
+
+          </sca:ScannerConfiguration>
+
+        </sca:ElementData>
+
+        <sca:ElementData Name="sca:ScannerStatus" Valid="true">
+
+          <sca:ScannerStatus>
+
+            <sca:ScannerCurrentTime>2026-12-14T12:10:52</sca:ScannerCurrentTime>
+
+            <sca:ScannerState>Idle</sca:ScannerState>
+
+            <sca:ScannerStateReasons>
+
+              <sca:ScannerStateReason>None</sca:ScannerStateReason>
+
+            </sca:ScannerStateReasons>
+
+            <sca:ActiveConditions/>
+
+          </sca:ScannerStatus>
+
+        </sca:ElementData>
+
+        <sca:ElementData Name="sca:DefaultScanTicket" Valid="true">
+
+          <sca:DefaultScanTicket>
+
+            <sca:JobDescription>
+
+              <sca:JobName>Scan Job</sca:JobName>
+
+              <sca:JobOriginatingUserName>Scan User</sca:JobOriginatingUserName>
+
+              <sca:JobInformation></sca:JobInformation>
+
+            </sca:JobDescription>
+
+            <sca:DocumentParameters>
+
+              <sca:Format>xps</sca:Format>
+
+              <sca:CompressionQualityFactor>50</sca:CompressionQualityFactor>
+
+              <sca:ImagesToTransfer>0</sca:ImagesToTransfer>
+
+              <sca:InputSource>Platen</sca:InputSource>
+
+              <sca:ContentType>Mixed</sca:ContentType>
+
+              <sca:InputSize>
+
+                <sca:DocumentSizeAutoDetect>true</sca:DocumentSizeAutoDetect>
+
+              </sca:InputSize>
+
+              <sca:Exposure>
+
+                <sca:ExposureSettings>
+
+                  <sca:Contrast>0</sca:Contrast>
+
+                  <sca:Brightness>0</sca:Brightness>
+
+                  <sca:Sharpness>0</sca:Sharpness>
+
+                </sca:ExposureSettings>
+
+              </sca:Exposure>
+
+              <sca:Scaling>
+
+                <sca:ScalingWidth>100</sca:ScalingWidth>
+
+                <sca:ScalingHeight>100</sca:ScalingHeight>
+
+              </sca:Scaling>
+
+              <sca:Rotation>0</sca:Rotation>
+
+              <sca:MediaSides>
+
+                <sca:MediaFront>
+
+                  <sca:ScanRegion>
+
+                    <sca:ScanRegionXOffset>0</sca:ScanRegionXOffset>
+
+                    <sca:ScanRegionYOffset>0</sca:ScanRegionYOffset>
+
+                    <sca:ScanRegionWidth>8268</sca:ScanRegionWidth>
+
+                    <sca:ScanRegionHeight>11693</sca:ScanRegionHeight>
+
+                  </sca:ScanRegion>
+
+                  <sca:ColorProcessing>RGB24</sca:ColorProcessing>
+
+                  <sca:Resolution>
+
+                    <sca:Width>200</sca:Width>
+
+                    <sca:Height>200</sca:Height>
+
+                  </sca:Resolution>
+
+                </sca:MediaFront>
+
+              </sca:MediaSides>
+
+            </sca:DocumentParameters>
+
+          </sca:DefaultScanTicket>
+
+        </sca:ElementData>
+
+      </sca:ScannerElements>
+
+    </sca:GetScannerElementsResponse>
+
+  </soap:Body>
+
+</soap:Envelope>

@@ -8,13 +8,15 @@ import pytest
 _HOME = tempfile.mkdtemp(prefix="pdfmrc-home-")
 os.environ["USERPROFILE"] = os.environ["HOME"] = _HOME
 
-from pdfmrc import i18n  # noqa: E402
+from pdfmrc import i18n, updates  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
 def ukrainian(monkeypatch):
     """Тексти в тестах українські, тому мова завжди українська, хоч би якою була мова системи."""
     monkeypatch.setattr(i18n, "system_language", lambda: "uk")
+    # Тести не ходять на GitHub по оновлення.
+    monkeypatch.setattr(updates, "latest", lambda timeout=8: (_ for _ in ()).throw(updates.UpdateError("offline")))
     i18n.set_language("uk")
     yield
     i18n.set_language("uk")

@@ -1,7 +1,8 @@
-"""Пошук сканерів eSCL у локальній мережі: оголошення mDNS (Bonjour) і перебір діапазону адрес.
+"""Пошук сканерів у локальній мережі: оголошення mDNS (Bonjour), WS-Discovery і перебір діапазону адрес.
 
-mDNS не виходить за межі своєї підмережі, а в офісах сканери часто стоять в іншій. Тому поруч є
-перебір: вузли з відкритим портом 443 чи 80 опитуються, чи відповідають вони як сканер eSCL.
+mDNS і групова розсилка WS-Discovery не виходять за межі своєї підмережі, а в офісах сканери часто стоять
+в іншій. Тому поруч є перебір: вузли з відкритим портом 443 чи 80 опитуються, чи відповідають вони як
+сканер eSCL, а якщо ні, то як сканер WSD.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Callable, Iterable
 
+from . import wsd
 from .i18n import _
 from .scanner import Device, ScanError, Scanner
 
@@ -33,6 +35,8 @@ class Found:
     model: str
 
     def device(self) -> Device:
+        if self.scheme == "wsd":
+            return Device(name=self.model or self.host, host=self.host, protocol="wsd")
         default = 443 if self.scheme == "https" else 80
         return Device(name=self.model or self.host, host=self.host, protocol=self.scheme,
                       port=0 if self.port == default else self.port, path=self.path)
@@ -247,7 +251,7 @@ def _open_port(host: str, stop: threading.Event | None) -> int | None:
 
 
 def probe(host: str, port: int | None = None) -> Found | None:
-    """Чи є за цією адресою сканер eSCL."""
+    """Чи є за цією адресою сканер eSCL, а якщо ні, то WSD."""
     schemes = ["https", "http"] if port is None else ["https" if port == 443 else "http", "https", "http"]
     for scheme in dict.fromkeys(schemes):
         device = Device(host=host, protocol=scheme, port=0 if port in (None, 443, 80) else port, timeout=5)
@@ -256,7 +260,15 @@ def probe(host: str, port: int | None = None) -> Found | None:
         except ScanError:
             continue
         return Found(host, scheme, device.port or (443 if scheme == "https" else 80), "eSCL", caps.model)
-    return None
+    return probe_wsd(host)
+
+
+def probe_wsd(host: str) -> Found | None:
+    try:
+        caps = Scanner(Device(host=host, protocol="wsd", timeout=5)).capabilities()
+    except ScanError:
+        return None
+    return Found(host, "wsd", 80, "ws", caps.model)
 
 
 def sweep(hosts: list, progress: Callable[[int, int], None] | None = None,
@@ -289,11 +301,20 @@ def discover(ranges: str, progress: Callable[[int, int], None] | None = None,
     hosts = parse_ranges(ranges) if ranges.strip() else []
     result: dict[str, Found] = {}
     box: list[Found] = []
-    thread = threading.Thread(target=lambda: box.extend(browse_mdns(3.0, stop)), daemon=True)
-    thread.start()
+    answered: dict = {}
+    threads = [threading.Thread(target=lambda: box.extend(browse_mdns(3.0, stop)), daemon=True),
+               threading.Thread(target=lambda: answered.update(wsd.browse(3.0, stop)), daemon=True)]
+    for t in threads:
+        t.start()
     for f in sweep(hosts, progress, stop) if hosts else []:
         result[f.host] = f
-    thread.join()
+    for t in threads:
+        t.join()
     for f in box:
         result.setdefault(f.host, f)
+    # Апарати, що відгукнулися на групову розсилку WSD і не знайдені інакше, питаємо окремо.
+    with ThreadPoolExecutor(16) as ex:
+        for f in ex.map(probe_wsd, [h for h in answered if h not in result]):
+            if f:
+                result[f.host] = f
     return sorted(result.values(), key=lambda f: ipaddress.IPv4Address(f.host))

@@ -13,7 +13,8 @@ from .discovery import Found, discover, suggested_ranges
 from .i18n import _
 from .scanner import PROTOCOLS, Device, ScanError, Scanner, parse_address
 
-PROTOCOL_NAMES = {"auto": "Автоматично (спершу HTTPS, потім HTTP)", "https": "eSCL через HTTPS",
+PROTOCOL_NAMES = {"auto": "Автоматично (eSCL через HTTPS, HTTP, потім WSD)", "wsd": "WSD (Web Services on Devices)",
+                  "https": "eSCL через HTTPS",
                   "http": "eSCL через HTTP"}
 
 
@@ -45,7 +46,7 @@ class DeviceEditor:
         self.name.insert(0, d.name)
         self.host = row(1, _("Адреса (IP або ім'я)"), ttk.Entry(box, width=40))
         self.host.insert(0, d.host)
-        self.protocol = row(2, _("Протокол"), ttk.Combobox(box, state="readonly", width=38,
+        self.protocol = row(2, _("Протокол"), ttk.Combobox(box, state="readonly", width=46,
                                                             values=[_(PROTOCOL_NAMES[p]) for p in PROTOCOLS]))
         self.protocol.current(PROTOCOLS.index(d.protocol) if d.protocol in PROTOCOLS else 0)
         self.port = row(3, _("Порт"), ttk.Spinbox(box, from_=0, to=65535, width=8))

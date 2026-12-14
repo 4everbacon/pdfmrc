@@ -1,4 +1,4 @@
-"""Сканування з мережевого БФП за протоколом eSCL (AirScan / Mopria), без драйверів."""
+"""Сканування з мережевого БФП без драйверів: eSCL (AirScan / Mopria) або WSD (WS-Scan)."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 import pymupdf
 
+from . import wsd
 from .i18n import _
 
 CONFIG = Path.home() / ".pdfmrc" / "scanner.json"
@@ -66,6 +67,7 @@ class ScannerCaps:
     duplex: SourceCaps | None
     capacity: int
     ranges: dict[str, tuple[int, int, int]]     # Brightness тощо: (min, max, типове)
+    formats: list[str] = field(default_factory=list)    # формати файлів WSD
 
     def source(self, settings: "ScanSettings") -> SourceCaps | None:
         if settings.source == "glass":
@@ -97,7 +99,7 @@ class Device:
     """Мережевий сканер і як із ним говорити."""
     name: str = ""
     host: str = ""                  # IP-адреса або ім'я в мережі
-    protocol: str = "auto"          # auto (спершу HTTPS, потім HTTP) | https | http
+    protocol: str = "auto"          # auto (eSCL через HTTPS, HTTP, потім WSD) | https | http | wsd
     port: int = 0                   # 0: 443 для HTTPS, 80 для HTTP
     path: str = "eSCL"              # корінь eSCL на апараті
     verify_tls: bool = False        # у більшості БФП сертифікат самопідписаний, перевірити його нема чим
@@ -109,7 +111,7 @@ class Device:
         return self.name or self.host
 
 
-PROTOCOLS = ("auto", "https", "http")
+PROTOCOLS = ("auto", "https", "http", "wsd")
 
 
 def parse_address(address: str) -> tuple[str, str | None, int]:
@@ -219,6 +221,14 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Scanner:
+    """Сканер eSCL. Scanner(device) для протоколу wsd дає WsdScanner, а для auto стає ним сам,
+    якщо eSCL не відповідає, а WSD так."""
+
+    def __new__(cls, device: Device | str):
+        if cls is Scanner and isinstance(device, Device) and device.protocol == "wsd":
+            cls = WsdScanner
+        return super().__new__(cls)
+
     def __init__(self, device: Device | str):
         if isinstance(device, str):
             device = Device(host=device)
@@ -231,6 +241,7 @@ class Scanner:
         self.root = "/" + device.path.strip("/") if device.path.strip("/") else ""
         self.timeout = max(3, device.timeout)
         self.base: str | None = None
+        self.auto = device.protocol == "auto"
         context = ssl.create_default_context()
         if not device.verify_tls:
             context.check_hostname = False
@@ -272,16 +283,21 @@ class Scanner:
             except (OSError, urllib.error.URLError):
                 pass
         self.base = None
+        if self.auto and WsdScanner.adopt(self):
+            return
         if answered:
             # Вебінтерфейс є, а служби сканування немає: найчастіше її вимкнено в налаштуваннях апарата.
-            raise ScanError(_("апарат {host} відповідає, але сканування через мережу (eSCL) у ньому вимкнене. "
-                              "Увімкніть AirPrint або Mopria сканування у вебінтерфейсі апарата (потрібні права "
-                              "адміністратора) або перевірте шлях eSCL у параметрах сканера.").format(host=self.host))
+            raise ScanError(_("апарат {host} відповідає, але сканування через мережу (eSCL чи WSD) у ньому "
+                              "вимкнене. Увімкніть AirPrint, Mopria або WSD сканування у вебінтерфейсі апарата "
+                              "(потрібні права адміністратора) або перевірте шлях eSCL у параметрах сканера."
+                              ).format(host=self.host))
         raise ScanError(_("сканер {host} не відповідає. Перевірте адресу, мережу й чи ввімкнено в апараті "
-                          "eSCL (AirScan).").format(host=self.host))
+                          "eSCL (AirScan) або WSD.").format(host=self.host))
 
     def capabilities(self) -> ScannerCaps:
         self._connect()
+        if type(self) is not Scanner:       # _connect перейшов на WSD
+            return self.capabilities()
         code, _hdr, body = self._call("GET", f"{self.root}/ScannerCapabilities")
         if code != 200:
             raise ScanError(_("сканер не повідомив свої можливості (код {code})").format(code=code))
@@ -293,6 +309,8 @@ class Scanner:
     def status(self) -> tuple[str, str]:
         """(стан апарата, стан автоподавача)."""
         self._connect()
+        if type(self) is not Scanner:
+            return self.status()
         code, _hdr, body = self._call("GET", f"{self.root}/ScannerStatus")
         if code != 200:
             return "Unknown", ""
@@ -316,7 +334,6 @@ class Scanner:
         stop = stop or threading.Event()
         if caps.source(s) is None:
             raise ScanError(_("сканер не підтримує це джерело паперу"))
-        body = settings_xml(s, caps)
         state, adf = self.status()
         if s.source == "feeder":
             if adf in ADF_PROBLEMS:
@@ -325,16 +342,7 @@ class Scanner:
                 raise ScanError(_("в автоподавачі немає паперу"))
         if state == "Processing":
             raise ScanError(_("сканер зайнятий іншим завданням, спробуйте трохи згодом"))
-        code, headers, _body = self._call("POST", f"{self.root}/ScanJobs", body, timeout=max(60, self.timeout))
-        if code != 201 or not headers.get("Location"):
-            raise ScanError(_({
-                401: "сканер вимагає входу. Дозвольте сканування без входу в налаштуваннях апарата",
-                403: "сканування заборонено в налаштуваннях апарата",
-                409: "сканер не прийняв ці параметри",
-                503: "сканер зайнятий, спробуйте трохи згодом",
-            }.get(code, "сканер відхилив завдання (код {code})")).format(code=code))
-        # Апарат може вказати в адресі своє ім'я або http, тому беремо лише шлях.
-        job = urllib.parse.urlsplit(headers["Location"]).path.rstrip("/")
+        job = self._start(s, caps)
 
         pdf, warning = pymupdf.open(), None
         finished = False
@@ -376,6 +384,20 @@ class Scanner:
         pdf.save(output, garbage=3)
         return ScanResult(output, pages, warning)
 
+    def _start(self, s: ScanSettings, caps: ScannerCaps) -> str:
+        """Створює завдання сканування й повертає його адресу."""
+        body = settings_xml(s, caps)
+        code, headers, _body = self._call("POST", f"{self.root}/ScanJobs", body, timeout=max(60, self.timeout))
+        if code != 201 or not headers.get("Location"):
+            raise ScanError(_({
+                401: "сканер вимагає входу. Дозвольте сканування без входу в налаштуваннях апарата",
+                403: "сканування заборонено в налаштуваннях апарата",
+                409: "сканер не прийняв ці параметри",
+                503: "сканер зайнятий, спробуйте трохи згодом",
+            }.get(code, "сканер відхилив завдання (код {code})")).format(code=code))
+        # Апарат може вказати в адресі своє ім'я або http, тому беремо лише шлях.
+        return urllib.parse.urlsplit(headers["Location"]).path.rstrip("/")
+
     def _next_page(self, job: str, stop: threading.Event) -> bytes | None:
         """Чекає наступну сторінку. None означає, що аркуші скінчилися."""
         deadline = time.monotonic() + PAGE_TIMEOUT
@@ -406,6 +428,131 @@ class Scanner:
         try:
             self._request("DELETE", job, timeout=10)
         except (OSError, urllib.error.URLError):
+            pass
+
+
+class WsdScanner(Scanner):
+    """Сканер WSD (WS-Scan). Той самий інтерфейс, що й у Scanner, інші лише запити."""
+
+    def __init__(self, device: Device | str):
+        super().__init__(device)
+        self.endpoint = ""      # urn:uuid:... апарата, з WS-Discovery
+        self.service = ""       # адреса служби сканування
+        self.model = ""
+
+    @classmethod
+    def adopt(cls, scanner: Scanner) -> bool:
+        """Перетворює сканер з протоколом auto на WSD, якщо апарат відповідає через WSD."""
+        probe = object.__new__(cls)
+        probe.__dict__.update(scanner.__dict__)
+        probe.endpoint = probe.service = probe.model = ""
+        try:
+            probe._connect()
+        except ScanError:
+            return False
+        scanner.__class__ = cls
+        scanner.__dict__.update(probe.__dict__)
+        return True
+
+    def _connect(self) -> None:
+        if self.service:
+            return
+        found = wsd.discover_one(self.host, min(3, self.timeout))
+        host = f"[{self.host}]" if ":" in self.host else self.host
+        guess = f"http://{host}" + (f":{self.port}" if self.port and self.port != 80 else "") + "/ws/"
+        endpoint, addresses = found if found else ("", [])
+        last: Exception | None = None
+        for url in dict.fromkeys(addresses + [guess]):
+            try:
+                _ctype, data = wsd.Client(url, min(6, self.timeout)).call(
+                    endpoint or url, "http://schemas.xmlsoap.org/ws/2004/09/transfer/Get")
+                info = wsd.parse_metadata(data, url)
+            except (OSError, wsd.WsdError, ET.ParseError) as e:
+                last = e
+                continue
+            self.endpoint, self.service, self.model = endpoint, info.service, info.model
+            return
+        raise ScanError(_("сканер {host} не відповідає через WSD: {e}").format(host=self.host, e=last))
+
+    def _soap(self, action: str, body: str = "", timeout: float | None = None) -> tuple[str, bytes]:
+        self._connect()
+        try:
+            return wsd.Client(self.service, self.timeout).call(self.service, f"{wsd.SCAN}/{action}", body, timeout)
+        except (socket.timeout, TimeoutError) as e:
+            raise ScanError(_("сканер перестав відповідати")) from e
+        except OSError as e:
+            raise ScanError(_("зв'язок зі сканером перервано: {e}").format(e=e)) from e
+        except wsd.WsdError as e:
+            raise ScanError(_("сканер відхилив запит: {e}").format(e=e)) from e
+
+    def _elements(self, *names: str) -> bytes:
+        body = "".join(f"<sca:Name>sca:{n}</sca:Name>" for n in names)
+        return self._soap("GetScannerElements", "<sca:GetScannerElementsRequest><sca:RequestedElements>"
+                          f"{body}</sca:RequestedElements></sca:GetScannerElementsRequest>")[1]
+
+    def capabilities(self) -> ScannerCaps:
+        data = self._elements("ScannerDescription", "ScannerConfiguration")
+        try:
+            return wsd.parse_elements(data, self.model)
+        except (ET.ParseError, ValueError, wsd.WsdError) as e:
+            raise ScanError(_("незрозуміла відповідь сканера: {e}").format(e=e)) from e
+
+    def status(self) -> tuple[str, str]:
+        try:
+            return wsd.parse_status(self._elements("ScannerStatus"))
+        except ET.ParseError:
+            return "Unknown", ""
+
+    def _start(self, s: ScanSettings, caps: ScannerCaps) -> tuple[str, str]:
+        try:
+            _ctype, data = wsd.Client(self.service, max(60, self.timeout)).call(
+                self.service, f"{wsd.SCAN}/CreateScanJob", wsd.scan_ticket(s, caps))
+        except OSError as e:
+            raise ScanError(_("зв'язок зі сканером перервано: {e}").format(e=e)) from e
+        except wsd.WsdError as e:
+            text = {"ServerErrorNotAcceptingJobs": _("сканер зайнятий, спробуйте трохи згодом"),
+                    "ClientErrorNoImagesAvailable": _("в автоподавачі немає паперу")}.get(e.code)
+            raise ScanError(text or _("сканер відхилив завдання: {e}").format(e=e)) from e
+        root = ET.fromstring(wsd.multipart_parts("application/soap+xml", data)[0][1])
+        job, token = wsd._text(root, "JobId"), wsd._text(root, "JobToken")
+        if not job:
+            raise ScanError(_("сканер не повідомив номер завдання"))
+        return job, token
+
+    def _next_page(self, job: tuple[str, str], stop: threading.Event) -> bytes | None:
+        body = (f"<sca:RetrieveImageRequest><sca:JobId>{job[0]}</sca:JobId><sca:JobToken>{job[1]}</sca:JobToken>"
+                "<sca:DocumentDescription><sca:DocumentName>page</sca:DocumentName></sca:DocumentDescription>"
+                "</sca:RetrieveImageRequest>")
+        deadline = time.monotonic() + PAGE_TIMEOUT
+        while True:
+            try:
+                ctype, data = wsd.Client(self.service, PAGE_TIMEOUT).call(
+                    self.service, f"{wsd.SCAN}/RetrieveImage", body)
+            except (socket.timeout, TimeoutError) as e:
+                raise ScanError(_("сканер не віддав сторінку вчасно")) from e
+            except OSError as e:
+                raise ScanError(_("зв'язок зі сканером перервано: {e}").format(e=e)) from e
+            except wsd.WsdError as e:
+                # Сторінки скінчилися; деякі апарати після останньої вже не знають завдання.
+                if e.code in ("ClientErrorNoImagesAvailable", "ClientErrorJobIdNotFound"):
+                    return None
+                if e.code not in ("ServerErrorTemporaryError", "ServerErrorNotAcceptingJobs") \
+                        or time.monotonic() > deadline:
+                    raise ScanError(_("сканер перервав завдання: {e}").format(e=e)) from e
+                if stop.wait(1):
+                    raise ScanError(_("сканування зупинено")) from e
+                continue
+            image = wsd.image_from(ctype, data)
+            if not image:
+                raise ScanError(_("сканер не надіслав зображення сторінки"))
+            return image
+
+    def _cancel(self, job: tuple[str, str]) -> None:
+        try:
+            wsd.Client(self.service, 10).call(self.service, f"{wsd.SCAN}/CancelJob",
+                                              f"<sca:CancelJobRequest><sca:JobId>{job[0]}</sca:JobId>"
+                                              "</sca:CancelJobRequest>")
+        except (OSError, wsd.WsdError):
             pass
 
 

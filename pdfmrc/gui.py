@@ -12,13 +12,14 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import i18n
+from . import i18n, updates
 from .cli import format_percent, format_size
 from .i18n import _
 from .pipeline import SSIM_WARN, FileResult, Job, compress, init_worker
 from .presets import PresetError, load_presets, make_params
 from .report import write_report
 from .scan_dialog import ScanDialog
+from .settings_dialog import SettingsDialog, link
 
 HINTS = {
     "balanced": "рекомендовано: чіткий текст, 300 dpi",
@@ -62,6 +63,9 @@ def describe(result: FileResult) -> str:
 
 
 class App:
+    update: updates.Release | None = None      # знайдена новіша версія, спільна для перебудованих вікон
+    update_checked = False
+
     def __init__(self, root: tk.Tk, paths: list[str]):
         self.root = root
         self.events: queue.Queue = queue.Queue()
@@ -89,12 +93,12 @@ class App:
             b.pack(side="left", padx=(0, 6))
         self.scan_btn = ttk.Button(bar, text=_("Сканувати…"), command=self.open_scan)
         self.scan_btn.pack(side="right")
-        self.language = ttk.Combobox(bar, state="readonly", width=12, values=list(i18n.LANGUAGES.values()))
-        self.language.current(list(i18n.LANGUAGES).index(i18n.current()))
-        self.language.bind("<<ComboboxSelected>>", lambda e: self.change_language())
-        self.language.pack(side="right", padx=(0, 10))
-        ttk.Label(bar, text="🌐").pack(side="right", padx=(0, 4))
+        self.settings_btn = ttk.Button(bar, text="⚙", width=3, command=self.open_settings)
+        self.settings_btn.pack(side="right", padx=(0, 6))
+        self.update_bar = ttk.Frame(bar)
+        self.update_bar.pack(side="right", padx=(0, 10))
         self.scan_dialog: ScanDialog | None = None
+        self.settings_dialog: SettingsDialog | None = None
 
         table = ttk.Frame(box)
         table.grid(row=1, column=0, sticky="nsew")
@@ -146,7 +150,35 @@ class App:
         self.run_btn.grid(row=0, column=2)
 
         self.add(paths)
+        if App.update:
+            self.show_update(App.update)
+        elif not App.update_checked and updates.due():
+            App.update_checked = True
+            threading.Thread(target=self.check_update, daemon=True).start()
         self.root.after(100, self.poll)
+
+    # --- налаштування й оновлення
+
+    def open_settings(self) -> None:
+        if self.settings_dialog and self.settings_dialog.win.winfo_exists():
+            self.settings_dialog.win.lift()
+        else:
+            self.settings_dialog = SettingsDialog(self.root, self.change_language)
+
+    def check_update(self) -> None:
+        try:
+            release = updates.check()
+        except updates.UpdateError:
+            return          # без мережі чи GitHub просто мовчимо: перевіримо наступного разу
+        if release:
+            self.events.put(("update", release))
+
+    def show_update(self, release: updates.Release) -> None:
+        App.update = release
+        for w in self.update_bar.winfo_children():
+            w.destroy()
+        link(self.update_bar, _("Доступна версія {version}").format(version=release.version),
+             release.url).pack(side="left")
 
     # --- список файлів
 
@@ -159,15 +191,13 @@ class App:
             self.say(_("Оберіть файли й натисніть «Стиснути». Оригінали не змінюються.")
                      if self.tree.get_children() else _("Додайте PDF-файли або папку зі сканами."))
 
-    def change_language(self) -> None:
-        code = list(i18n.LANGUAGES)[self.language.current()]
+    def change_language(self, code: str) -> bool:
         if code == i18n.current():
-            return
+            return True
         if self.worker or (self.scan_dialog and self.scan_dialog.win.winfo_exists()):
-            self.language.current(list(i18n.LANGUAGES).index(i18n.current()))
             messagebox.showinfo(_("Мова"), _("Мову можна змінити, коли нічого не стискається й вікно сканування "
                                              "закрите."))
-            return
+            return False
         try:
             i18n.save_language(code)
         except OSError:
@@ -182,6 +212,7 @@ class App:
         if folder:
             app.folder = folder
             app.where.configure(text=str(folder))
+        return True
 
     def pick_files(self) -> None:
         self.add(filedialog.askopenfilenames(title=_("Оберіть PDF"), filetypes=[("PDF", "*.pdf")]))
@@ -269,7 +300,6 @@ class App:
         for b in (self.add_files_btn, self.add_dir_btn, self.clear_btn, self.where_btn, self.report_box):
             b.configure(state=state)
         self.preset.configure(state="disabled" if busy else "readonly")
-        self.language.configure(state="disabled" if busy else "readonly")
         self.run_btn.configure(state="normal", text=_("Зупинити") if busy else _("Стиснути"))
 
     def work(self, items, job: Job, report: bool) -> None:
@@ -331,6 +361,8 @@ class App:
                 if text:
                     self.details[item] = text
                     self.say(text)
+            elif kind == "update":
+                self.show_update(data[0])
             elif kind == "fatal":
                 messagebox.showerror(_("Помилка"), data[0])
             elif kind == "end":

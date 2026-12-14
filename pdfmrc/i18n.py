@@ -73,16 +73,24 @@ def saved_language(path: Path = SETTINGS) -> str | None:
     return code if code in LANGUAGES else None
 
 
-def save_language(code: str, path: Path = SETTINGS) -> None:
+def app_settings(path: Path = SETTINGS) -> dict:
+    """Загальні налаштування програми (мова, оновлення) з ~/.pdfmrc/app.json."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            data = {}
     except (OSError, ValueError):
-        data = {}
-    data["language"] = code
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_app_setting(key: str, value, path: Path = SETTINGS) -> None:
+    data = app_settings(path)
+    data[key] = value
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def save_language(code: str, path: Path = SETTINGS) -> None:
+    save_app_setting("language", code, path)
 
 
 def init(code: str | None = None) -> str:

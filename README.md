@@ -27,25 +27,28 @@ Add files or a folder (or drag them onto `pdfmrc-gui.exe`) and click **Compress*
 
 - The result is saved next to the original with `_mrc` added to the name, or into a folder you choose.
 - Click a row to see details and warnings; double-click opens the compressed file.
-- The language switch (🌐) is in the top right corner.
+- **⚙** (top right) holds the language, the version, the update check and links to this page.
+  pdfmrc checks for a new version once a day and shows a link next to ⚙; it never downloads anything by itself.
 
 ## Scanning
 
 Click **Scan…**. pdfmrc talks to the device over eSCL (AirScan / Mopria), which most network MFPs from
-2015 on support. It reads what the device can do: feeder or glass, one or both sides, color, resolution,
+2015 on support, or over WSD (Web Services on Devices, the protocol Windows itself uses) where eSCL is
+turned off. With the **Automatic** protocol it tries eSCL first, then WSD. It reads what the device can do: feeder or glass, one or both sides, color, resolution,
 paper size.
 
-- **Several scanners.** *Find on network…* lists devices that answer over mDNS and scans address ranges
-  (devices in other subnets are found this way). *Add…* takes an address manually. For each device you can set
-  the protocol (auto, HTTPS, HTTP), port, eSCL path, certificate check, legacy TLS ciphers and timeout.
+- **Several scanners.** *Find on network…* lists devices that answer over mDNS or WS-Discovery and scans
+  address ranges (devices in other subnets are found this way). *Add…* takes an address manually. For each device you can set
+  the protocol (auto, eSCL over HTTPS or HTTP, WSD), port, eSCL path, certificate check, legacy TLS ciphers and timeout.
   Scan settings are remembered per device.
 - **Preview.** Before saving you see all pages: drag to reorder, rotate, delete, double-click to zoom.
 - **Automatic rotation** turns portrait and landscape pages from one stack upright and turns pages that were
   fed upside down. The text direction is detected by a small neural network from PaddleOCR running on OpenCV.
 - Leave the device sliders at their defaults (**Defaults** button): on a Xerox VersaLink C7020, contrast +1 and
   higher brings out the halftone of colored cells, and brightness and document type had no effect at all.
-- If a device answers but network scanning is turned off, enable AirPrint or Mopria scanning in its web
-  interface (administrator rights are usually needed).
+- If a device answers but network scanning is turned off, enable AirPrint, Mopria or WSD scanning in its web
+  interface (administrator rights are usually needed). Over WSD the brightness and contrast sliders are hidden:
+  the device defaults work best anyway.
 - Most MFPs have a self-signed certificate, so it is not checked by default. Use this in your own network.
 
 Settings are stored in `%USERPROFILE%\.pdfmrc\`.
