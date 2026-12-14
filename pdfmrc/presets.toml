@@ -1,0 +1,35 @@
+# Профілі pdfmrc. Пропущені параметри беруться зі значень за замовчуванням.
+# Свої профілі додавайте в presets.toml у поточній папці, у %USERPROFILE%\.pdfmrc\
+# або передавайте через --presets-file. Однойменний профіль перекриває вбудований.
+#
+# text_dpi       роздільність маски тексту (0 = як в оригіналі)
+# bg_dpi         роздільність фону
+# bg_quality     якість JPEG фону, 1-100
+# color_dpi      роздільність кольору печаток (контур завжди в text_dpi)
+# color_quality  якість JPEG кольору, 1-100
+# threshold      межа чорнило/папір, 5-95; більше = жирніший текст
+# min_contrast   слабші відхилення від паперу вважаються шумом, 1-254
+# sat_threshold  насиченість, від якої чорнило кольорове, 1-255
+# despeckle      мінімальна «маса» цятки; більше = агресивніше чищення
+# text_color     яскравість тексту, 0-255 (17 = #111111)
+
+[balanced]
+text_dpi = 300
+bg_dpi = 50
+bg_quality = 30
+color_dpi = 100
+color_quality = 45
+
+[small]
+text_dpi = 200
+bg_dpi = 50
+bg_quality = 20
+color_dpi = 75
+color_quality = 30
+
+[quality]
+text_dpi = 400
+bg_dpi = 75
+bg_quality = 50
+color_dpi = 150
+color_quality = 65

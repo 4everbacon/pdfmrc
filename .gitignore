@@ -1,0 +1,15 @@
+# Середовище й збирання
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+*.spec
+
+# Результати й власні документи користувача
+out/
+*.pdf
+!tests/data/*.pdf
+*.lnk
+.pytest_cache/

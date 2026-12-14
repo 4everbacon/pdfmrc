@@ -1,0 +1,335 @@
+"""Вікно pdfmrc для роботи без командного рядка."""
+
+from __future__ import annotations
+
+import multiprocessing
+import os
+import queue
+import sys
+import threading
+import tkinter as tk
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+from .cli import format_percent, format_size
+from .pipeline import SSIM_WARN, FileResult, Job, compress, init_worker
+from .presets import PresetError, load_presets, make_params
+from .report import write_report
+from .scan_dialog import ScanDialog
+
+HINTS = {
+    "balanced": "рекомендовано: чіткий текст, 300 dpi",
+    "small": "найменший файл, літери трохи зубчасті",
+    "quality": "найбільший файл, 400 dpi",
+}
+
+
+class Cancelled(Exception):
+    pass
+
+
+def collect(paths: list[str | Path]) -> list[Path]:
+    """Розгортає папки у списки PDF і прибирає повтори та вже стиснуті файли з папок."""
+    found: dict[Path, None] = {}
+    for p in map(Path, paths):
+        if p.is_dir():
+            files = [f for f in sorted(p.iterdir())
+                     if f.suffix.lower() == ".pdf" and not f.stem.endswith("_mrc")]
+        else:
+            files = [p] if p.suffix.lower() == ".pdf" else []
+        for f in files:
+            found[f.resolve()] = None
+    return list(found)
+
+
+def target_for(source: Path, folder: Path | None) -> Path:
+    return (folder or source.parent) / f"{source.stem}_mrc.pdf"
+
+
+def describe(result: FileResult) -> str:
+    lines = [f"{result.source.name}: {result.pages} с., {result.seconds:.0f} с"]
+    if result.worst_page:
+        lines.append(f"Найнижчий SSIM: {result.worst_ssim:.4f} (сторінка {result.worst_page})")
+        if result.worst_ssim < SSIM_WARN:
+            lines.append(f"SSIM нижче {SSIM_WARN} на {result.low_ssim_pages} с.; для щільного тексту це очікувано.")
+    return "\n".join(lines + [f"Увага: {w}" for w in result.warnings])
+
+
+class App:
+    def __init__(self, root: tk.Tk, paths: list[str]):
+        self.root = root
+        self.events: queue.Queue = queue.Queue()
+        self.stop = threading.Event()
+        self.worker: threading.Thread | None = None
+        self.details: dict[str, str] = {}
+        self.outputs: dict[str, Path] = {}
+        self.folder: Path | None = None
+        self.presets = load_presets()
+
+        root.title("Стиснути PDF")
+        root.minsize(760, 480)
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        box = ttk.Frame(root, padding=12)
+        box.pack(fill="both", expand=True)
+        box.columnconfigure(0, weight=1)
+        box.rowconfigure(1, weight=1)
+
+        bar = ttk.Frame(box)
+        bar.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        self.add_files_btn = ttk.Button(bar, text="Додати файли…", command=self.pick_files)
+        self.add_dir_btn = ttk.Button(bar, text="Додати папку…", command=self.pick_dir)
+        self.clear_btn = ttk.Button(bar, text="Очистити", command=self.clear)
+        for b in (self.add_files_btn, self.add_dir_btn, self.clear_btn):
+            b.pack(side="left", padx=(0, 6))
+        self.scan_btn = ttk.Button(bar, text="Сканувати…", command=self.open_scan)
+        self.scan_btn.pack(side="right")
+        self.scan_dialog: ScanDialog | None = None
+
+        table = ttk.Frame(box)
+        table.grid(row=1, column=0, sticky="nsew")
+        table.columnconfigure(0, weight=1)
+        table.rowconfigure(0, weight=1)
+        self.tree = ttk.Treeview(table, columns=("before", "after", "state"), height=8)
+        for col, text, width, anchor in (("#0", "Файл", 330, "w"), ("before", "Було", 80, "e"),
+                                         ("after", "Стало", 80, "e"), ("state", "Стан", 210, "w")):
+            self.tree.heading(col, text=text, anchor=anchor)
+            self.tree.column(col, width=width, anchor=anchor, stretch=col in ("#0", "state"))
+        scroll = ttk.Scrollbar(table, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.tree.bind("<<TreeviewSelect>>", self.show_details)
+        self.tree.bind("<Double-1>", self.open_result)
+
+        self.info = tk.Text(box, height=5, wrap="word", relief="flat", font="TkDefaultFont",
+                            background=ttk.Style().lookup("TFrame", "background"), state="disabled")
+        self.info.grid(row=2, column=0, sticky="ew", pady=8)
+
+        opts = ttk.Frame(box)
+        opts.grid(row=3, column=0, sticky="ew")
+        opts.columnconfigure(1, weight=1)
+        ttk.Label(opts, text="Профіль:").grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self.preset = ttk.Combobox(opts, state="readonly", width=50, values=[
+            f"{n} ({HINTS[n]})" if n in HINTS else n for n in self.presets])
+        names = list(self.presets)
+        self.preset.current(names.index("balanced") if "balanced" in names else 0)
+        self.preset.grid(row=0, column=1, sticky="w", columnspan=2)
+        ttk.Label(opts, text="Зберегти:").grid(row=1, column=0, sticky="w", padx=(0, 8), pady=6)
+        self.where = ttk.Label(opts, text="поруч з оригіналом, з додатком _mrc у назві")
+        self.where.grid(row=1, column=1, sticky="w")
+        self.where_btn = ttk.Button(opts, text="Інша папка…", command=self.pick_out)
+        self.where_btn.grid(row=1, column=2, sticky="e")
+        self.report = tk.BooleanVar(value=False)
+        self.report_box = ttk.Checkbutton(opts, text="Створити звіт-порівняння з оригіналом (HTML)",
+                                          variable=self.report)
+        self.report_box.grid(row=2, column=0, columnspan=3, sticky="w")
+
+        foot = ttk.Frame(box)
+        foot.grid(row=4, column=0, sticky="ew", pady=(10, 0))
+        foot.columnconfigure(0, weight=1)
+        self.progress = ttk.Progressbar(foot)
+        self.progress.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        self.open_btn = ttk.Button(foot, text="Відкрити папку", command=self.open_folder, state="disabled")
+        self.open_btn.grid(row=0, column=1, padx=(0, 6))
+        self.run_btn = ttk.Button(foot, text="Стиснути", command=self.run_or_stop)
+        self.run_btn.grid(row=0, column=2)
+
+        self.add(paths)
+        self.root.after(100, self.poll)
+
+    # --- список файлів
+
+    def add(self, paths) -> None:
+        for f in collect(paths):
+            if not self.tree.exists(str(f)) and f.is_file():
+                self.tree.insert("", "end", iid=str(f), text=f.name,
+                                 values=(format_size(f.stat().st_size), "", "очікує"))
+        if not self.details:
+            self.say("Оберіть файли й натисніть «Стиснути». Оригінали не змінюються."
+                     if self.tree.get_children() else "Додайте PDF-файли або папку зі сканами.")
+
+    def pick_files(self) -> None:
+        self.add(filedialog.askopenfilenames(title="Оберіть PDF", filetypes=[("PDF", "*.pdf")]))
+
+    def pick_dir(self) -> None:
+        if d := filedialog.askdirectory(title="Папка зі сканами"):
+            self.add([d])
+
+    def open_scan(self) -> None:
+        if self.scan_dialog and self.scan_dialog.win.winfo_exists():
+            self.scan_dialog.win.lift()
+        else:
+            self.scan_dialog = ScanDialog(self.root, self.scanned)
+
+    def scanned(self, path: Path, squeeze: bool) -> None:
+        self.add([path])
+        if squeeze and not self.worker:
+            self.run_or_stop()
+
+    def pick_out(self) -> None:
+        if d := filedialog.askdirectory(title="Куди зберігати результати"):
+            self.folder = Path(d)
+            self.where.configure(text=str(self.folder))
+
+    def clear(self) -> None:
+        self.tree.delete(*self.tree.get_children())
+        self.details.clear()
+        self.outputs.clear()
+        self.open_btn.configure(state="disabled")
+        self.progress.configure(value=0)
+        self.add([])
+
+    def say(self, text: str) -> None:
+        self.info.configure(state="normal")
+        self.info.delete("1.0", "end")
+        self.info.insert("1.0", text)
+        self.info.configure(state="disabled")
+
+    def show_details(self, _event=None) -> None:
+        if (sel := self.tree.selection()) and sel[0] in self.details:
+            self.say(self.details[sel[0]])
+
+    def open_result(self, event) -> None:
+        if (out := self.outputs.get(self.tree.identify_row(event.y))) and out.exists():
+            os.startfile(out)
+
+    def open_folder(self) -> None:
+        if self.outputs:
+            os.startfile(list(self.outputs.values())[-1].parent)
+
+    # --- обробка
+
+    def run_or_stop(self) -> None:
+        if self.worker:
+            self.stop.set()
+            self.run_btn.configure(state="disabled", text="Зупиняю…")
+            return
+        items = [(i, Path(i), target_for(Path(i), self.folder))
+                 for i in self.tree.get_children() if i not in self.outputs]
+        if not items:
+            self.say("Немає файлів для стискання. Додайте PDF або натисніть «Очистити», щоб почати спочатку.")
+            return
+        targets = [t for _, _, t in items]
+        if len(set(targets)) < len(targets):
+            messagebox.showerror("Однакові назви", "У списку є файли з однаковою назвою з різних папок. "
+                                 "Збережіть поруч з оригіналами або стискайте їх окремо.")
+            return
+        if existing := [t.name for t in targets if t.exists()]:
+            names = "\n".join(existing[:8]) + ("\n…" if len(existing) > 8 else "")
+            if not messagebox.askyesno("Файли вже існують", f"Перезаписати попередні результати?\n\n{names}"):
+                return
+        try:
+            params = make_params(self.presets[list(self.presets)[self.preset.current()]])
+        except PresetError as e:
+            messagebox.showerror("Профіль", str(e))
+            return
+        self.stop.clear()
+        self.lock(True)
+        self.progress.configure(maximum=len(items), value=0)
+        self.worker = threading.Thread(target=self.work, args=(items, Job(params), self.report.get()), daemon=True)
+        self.worker.start()
+
+    def lock(self, busy: bool) -> None:
+        state = "disabled" if busy else "normal"
+        for b in (self.add_files_btn, self.add_dir_btn, self.clear_btn, self.where_btn, self.report_box):
+            b.configure(state=state)
+        self.preset.configure(state="disabled" if busy else "readonly")
+        self.run_btn.configure(state="normal", text="Зупинити" if busy else "Стиснути")
+
+    def work(self, items, job: Job, report: bool) -> None:
+        """Працює в окремому потоці, тому з вікном спілкується лише через чергу."""
+        put = self.events.put
+        try:
+            with ProcessPoolExecutor(min(os.cpu_count() or 1, 61), initializer=init_worker) as pool:
+                for n, (item, src, dst) in enumerate(items):
+                    if self.stop.is_set():
+                        break
+
+                    def tick(done: int, total: int) -> None:
+                        if self.stop.is_set():
+                            raise Cancelled
+                        put(("page", item, n, done, total))
+
+                    put(("page", item, n, 0, 1))
+                    try:
+                        result = compress(src, dst, job, pool, tick)
+                        put(("done", item, result))
+                        if report:
+                            write_report(result, dst.with_suffix(".report.html"))
+                    except Cancelled:
+                        put(("state", item, "зупинено", ""))
+                    except Exception as e:
+                        put(("state", item, "помилка", f"{src.name}: {e}"))
+        except Exception as e:
+            put(("fatal", str(e)))
+        finally:
+            put(("end",))
+
+    def poll(self) -> None:
+        while True:
+            try:
+                kind, *data = self.events.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "page":
+                item, n, done, total = data
+                self.progress.configure(value=n + done / max(total, 1))
+                self.tree.set(item, "state", f"сторінка {done} з {total}" if done else "починаю…")
+                self.tree.see(item)
+            elif kind == "done":
+                item, r = data
+                self.outputs[item] = r.output
+                self.details[item] = describe(r)
+                self.tree.set(item, "after", format_size(r.size_after))
+                change = format_percent(r.size_before, r.size_after)
+                self.tree.set(item, "state", f"готово, {change}" + (", є зауваження" if r.warnings else ""))
+                self.say(self.details[item])
+                self.open_btn.configure(state="normal")
+            elif kind == "state":
+                item, state, text = data
+                self.tree.set(item, "state", state)
+                if text:
+                    self.details[item] = text
+                    self.say(text)
+            elif kind == "fatal":
+                messagebox.showerror("Помилка", data[0])
+            elif kind == "end":
+                self.worker = None
+                self.lock(False)
+                if not self.stop.is_set():
+                    self.progress.configure(value=self.progress.cget("maximum"))
+        self.root.after(100, self.poll)
+
+    def close(self) -> None:
+        if self.scan_dialog and self.scan_dialog.win.winfo_exists() and self.scan_dialog.busy:
+            self.scan_dialog.win.lift()
+            self.scan_dialog.close()
+            return
+        if self.worker:
+            if not messagebox.askyesno("Стискання триває", "Зупинити й закрити програму?"):
+                return
+            self.stop.set()
+            self.root.withdraw()
+            if self.worker:
+                self.worker.join(timeout=30)
+        self.root.destroy()
+
+
+def main() -> None:
+    multiprocessing.freeze_support()
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    root = tk.Tk()
+    try:
+        App(root, sys.argv[1:])
+    except PresetError as e:
+        root.withdraw()
+        messagebox.showerror("Помилка у presets.toml", str(e))
+        return
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

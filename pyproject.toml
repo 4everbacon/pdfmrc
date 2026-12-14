@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pdfmrc"
+version = "0.1.0"
+description = "Стискання сканованих PDF методом MRC"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "PyMuPDF>=1.24",
+    "pikepdf>=9",
+    "opencv-python-headless>=4.8",
+    "numpy>=1.26",
+    "Pillow>=10",
+    "tqdm>=4.66",
+    "scikit-image>=0.22",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+exe = ["pyinstaller>=6"]
+
+[project.scripts]
+pdfmrc = "pdfmrc.cli:main"
+
+[project.gui-scripts]
+pdfmrc-gui = "pdfmrc.gui:main"
+
+[tool.setuptools]
+packages = ["pdfmrc"]
+
+[tool.setuptools.package-data]
+pdfmrc = ["presets.toml", "text_direction.onnx"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,295 @@
+"""Обробка файлу: сторінки паралельно, збирання, перевірки."""
+
+from __future__ import annotations
+
+import io
+import os
+import shutil
+import tempfile
+import time
+from concurrent.futures import Executor
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+from typing import Callable
+
+import cv2
+import numpy as np
+import pikepdf
+import pymupdf
+from skimage.metrics import structural_similarity
+
+from . import ocr as ocr_mod
+from .layers import Params, darkness_image, flatten, split
+from .shapes import draw_rules
+from .pdfbuild import EncodedPage, add_text_layer, encode_layers, replace_page
+
+SSIM_DPI = 150
+SSIM_WARN = 0.95
+MARK_MASS = 300  # темнота найменшої крапки в тексті, сума по пікселях на 200 dpi
+
+
+class PdfMrcError(RuntimeError):
+    """Помилка, яку показуємо користувачеві без трасування."""
+
+
+@dataclass(frozen=True)
+class Job:
+    params: Params
+    jbig2: str | None = None
+    tesseract: str | None = None
+    ocr_lang: str = "ukr+eng"
+
+
+@dataclass
+class PageResult:
+    index: int
+    encoded: EncodedPage | None = None
+    rect: tuple[float, float, float, float] | None = None
+    ocr_pdf: bytes | None = None
+    ssim: float = 1.0
+    lost: int = 0
+    added: int = 0
+    note: str | None = None      # чому сторінку лишили без змін
+
+
+@dataclass
+class FileResult:
+    source: Path
+    output: Path
+    size_before: int
+    size_after: int
+    pages: int
+    seconds: float
+    kept_original: bool = False
+    worst_ssim: float = 1.0
+    worst_page: int = 0
+    low_ssim_pages: int = 0
+    warnings: list[str] = field(default_factory=list)
+
+
+def init_worker() -> None:
+    # Паралельність дають процеси; потоки OpenCV у кожному з них лише конкурували б.
+    cv2.setNumThreads(1)
+
+
+@lru_cache(maxsize=1)
+def _open(path: str, mtime: float) -> pymupdf.Document:
+    return pymupdf.open(path)
+
+
+def _to_rgb(pix: pymupdf.Pixmap) -> np.ndarray:
+    if pix.colorspace is None or pix.colorspace.n != 3:
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+    a = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)
+    return a[:, :pix.width * pix.n].reshape(pix.height, pix.width, pix.n)[..., :3].copy()
+
+
+def render(page: pymupdf.Page, dpi: int, clip=None) -> np.ndarray:
+    return _to_rgb(page.get_pixmap(dpi=dpi, clip=clip, alpha=False))
+
+
+def read_scan(doc: pymupdf.Document, page: pymupdf.Page):
+    """Повертає (rgb, dpi, прямокутник у координатах PDF, розмір потоку) або рядок із причиною відмови."""
+    if page.get_text().strip() or page.get_drawings():
+        return "містить справжній текст або векторну графіку"
+    infos = page.get_image_info(xrefs=True)
+    if not infos:
+        return "порожня"
+    if any(i["bpc"] == 1 for i in infos):
+        return "уже чорно-біла (1 біт)"
+    stored = sum(len(doc.xref_stream_raw(x)) for x in {i["xref"] for i in infos} if x)
+    page.set_rotation(0)
+    info = page.get_image_info(xrefs=True)[0]
+    to_pdf = ~page.transformation_matrix
+    a, b, c, d, _, _ = info["transform"]
+    box = pymupdf.Rect(info["bbox"])
+    upright = a > 0 and d > 0 and abs(b) < 0.01 * a and abs(c) < 0.01 * d
+    covers = abs(box & page.rect) >= 0.9 * abs(page.rect)
+    has_mask = any(m[1] for m in page.get_images(full=True))
+    if len(infos) == 1 and upright and covers and info["xref"] and not has_mask:
+        rgb = _to_rgb(pymupdf.Pixmap(doc, info["xref"]))
+        dpi = rgb.shape[1] / (box.width / 72)
+        # Розтягнуті чи обрізані зображення надійніше відрендерити.
+        if 72 <= dpi <= 1200 and abs(rgb.shape[0] / (box.height / 72) / dpi - 1) < 0.03:
+            return rgb, dpi, tuple((box * to_pdf).normalize()), stored
+    dpi = max(i["width"] / max(pymupdf.Rect(i["bbox"]).width / 72, 0.01) for i in infos)
+    dpi = int(min(max(round(dpi), 100), 400))
+    return render(page, dpi), float(dpi), tuple((page.rect * to_pdf).normalize()), stored
+
+
+def _count_marks(where: np.ndarray, ink: np.ndarray, dpi: float) -> int:
+    n, labels = cv2.connectedComponents(where.astype(np.uint8), connectivity=8)
+    mass = np.bincount(labels[where], weights=ink[where], minlength=n)
+    return int((mass >= MARK_MASS * (dpi / 200) ** 2).sum())
+
+
+def count_changes(before: np.ndarray, after: np.ndarray, dpi: float,
+                  known: np.ndarray | None = None) -> tuple[int, int]:
+    """Повертає, скільки помітних елементів зникло і скільки з'явилося на папері чи заливці.
+
+    known: місця перемальованих ліній. Майже невидимі відтинки там домальовано навмисно.
+    """
+    old = 255.0 - darkness_image(flatten(before, dpi))
+    new = 255.0 - darkness_image(after)
+    # Порівнюємо з околом 3x3, бо рендер може зсунути край на піксель.
+    near_old, near_new = (cv2.dilate(x, np.ones((3, 3), np.uint8)) for x in (old, new))
+    lost = (old > 30) & (near_new < 0.35 * old)
+    # Бліда лінія, що стала чорною, не зайва: зайве лише те, під чим був папір.
+    added = (new > 90) & (near_old < 18)
+    # На кольоровій заливці порівнюємо яскравість: там найтемніший канал і так темний.
+    was, now = (cv2.cvtColor(a, cv2.COLOR_RGB2GRAY) for a in (before, after))
+    tint = cv2.GaussianBlur(np.ptp(before, axis=2).astype(np.uint8), (0, 0), dpi * 0.01) > 60
+    blot = tint & (cv2.subtract(cv2.erode(was, np.ones((3, 3), np.uint8)), now) > 110)
+    # Чіткіші краї літер дають смужки в піксель, а пляма товща.
+    added |= cv2.morphologyEx(blot.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0
+    if known is not None:
+        added &= ~known
+    return _count_marks(lost, old, dpi), _count_marks(added, new, dpi)
+
+
+def _rule_zone(layers, rect, page: pymupdf.Page) -> np.ndarray:
+    """Маска перемальованих ліній у тому вигляді, у якому сторінку рендерить перегляд на 200 dpi."""
+    h, w = layers.text.shape
+    zone = draw_rules(layers.rules, (h, w), 3 * w / ((rect[2] - rect[0]) / 72 * 200))
+    single = pymupdf.open()
+    copy = single.new_page(width=page.mediabox.width, height=page.mediabox.height)
+    x0, y0, x1, y1 = rect
+    ox, oy, top = page.mediabox.x0, page.mediabox.y0, page.mediabox.height
+    png = cv2.imencode(".png", zone.astype(np.uint8) * 255)[1].tobytes()
+    copy.insert_image(pymupdf.Rect(x0 - ox, top - (y1 - oy), x1 - ox, top - (y0 - oy)), stream=png, keep_proportion=False)
+    if page.cropbox != page.mediabox:
+        copy.set_cropbox(page.cropbox)
+    copy.set_rotation(page.rotation)
+    return render(copy, 200)[..., 0] > 60
+
+
+def _one_page_pdf(doc: pymupdf.Document, index: int, encoded: EncodedPage, rect) -> bytes:
+    """Копія сторінки з новим вмістом: перевіряємо те саме, що потрапить у файл."""
+    single = pymupdf.open()
+    single.insert_pdf(doc, from_page=index, to_page=index, annots=False, links=False)
+    with pikepdf.open(io.BytesIO(single.tobytes())) as pdf:
+        replace_page(pdf, pdf.pages[0], encoded, rect)
+        buf = io.BytesIO()
+        pdf.save(buf)
+    return buf.getvalue()
+
+
+def process_page(path: str, mtime: float, index: int, job: Job) -> PageResult:
+    doc = _open(path, mtime)
+    page = doc[index]
+    rotation = page.rotation
+    scan = read_scan(doc, page)
+    page.set_rotation(rotation)
+    if isinstance(scan, str):
+        return PageResult(index, note=scan)
+    rgb, dpi, rect, stored = scan
+    layers = split(rgb, dpi, job.params)
+    encoded = encode_layers(layers, job.params, job.jbig2)
+    if encoded.size >= stored:
+        return PageResult(index, note="після стискання не стала меншою")
+    with pymupdf.open(stream=_one_page_pdf(doc, index, encoded, rect)) as new:
+        ssim = structural_similarity(cv2.cvtColor(render(page, SSIM_DPI), cv2.COLOR_RGB2GRAY),
+                                     cv2.cvtColor(render(new[0], SSIM_DPI), cv2.COLOR_RGB2GRAY))
+        lost, added = count_changes(render(page, 200), render(new[0], 200), 200,
+                                    _rule_zone(layers, rect, page))
+    text = ocr_mod.text_layer(rgb, dpi, job.tesseract, job.ocr_lang) if job.tesseract else None
+    return PageResult(index, encoded, rect, text, float(ssim), lost, added)
+
+
+def verify(source: Path, result: Path) -> None:
+    with pikepdf.open(source) as a, pikepdf.open(result) as b:
+        if len(a.pages) != len(b.pages):
+            raise PdfMrcError(f"перевірка: було {len(a.pages)} сторінок, стало {len(b.pages)}")
+        for i, (p, q) in enumerate(zip(a.pages, b.pages), 1):
+            same = all(abs(float(x) - float(y)) < 0.01 for x, y in zip(p.mediabox, q.mediabox))
+            if not same or p.get("/Rotate", 0) != q.get("/Rotate", 0):
+                raise PdfMrcError(f"перевірка: змінився розмір сторінки {i}")
+    with pymupdf.open(result) as doc:
+        for page in doc:
+            page.get_pixmap(dpi=20)
+
+
+def ranges(pages: list[int]) -> str:
+    out: list[list[int]] = []
+    for p in sorted(pages):
+        if out and p == out[-1][1] + 1:
+            out[-1][1] = p
+        else:
+            out.append([p, p])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in out)
+
+
+def compress(source: Path, output: Path, job: Job, pool: Executor | None = None,
+             progress: Callable[[int, int], None] | None = None) -> FileResult:
+    started = time.perf_counter()
+    source, output = Path(source), Path(output)
+    if source.resolve() == output.resolve():
+        raise PdfMrcError("вихідний файл збігається з вхідним")
+    try:
+        with pymupdf.open(source) as doc:
+            if not doc.is_pdf:
+                raise PdfMrcError("це не PDF")
+            if doc.needs_pass:
+                raise PdfMrcError("файл захищений паролем")
+            count, signed = len(doc), doc.get_sigflags() > 0
+    except (pymupdf.FileDataError, pymupdf.EmptyFileError, pymupdf.FileNotFoundError) as e:
+        raise PdfMrcError(f"не вдалося відкрити: {e}") from e
+
+    args = [(str(source), source.stat().st_mtime, i, job) for i in range(count)]
+    results: list[PageResult] = []
+    try:
+        for r in (pool.map(process_page, *zip(*args)) if pool else (process_page(*a) for a in args)):
+            results.append(r)
+            if progress:
+                progress(len(results), count)
+    finally:
+        _open.cache_clear()
+
+    warnings = []
+    if signed:
+        warnings.append("файл має електронний підпис; після стискання він стане недійсним")
+    notes: dict[str, list[int]] = {}
+    for r in results:
+        if r.note:
+            notes.setdefault(r.note, []).append(r.index + 1)
+    warnings += [f"без змін лишено сторінки {ranges(p)}: {note}" for note, p in notes.items()]
+    for attr, what in (("lost", "зникли"), ("added", "з'явилися зайві")):
+        hit = [r for r in results if getattr(r, attr)]
+        if hit:
+            warnings.append(f"можливо, {what} дрібні елементи ({sum(getattr(r, attr) for r in hit)}) "
+                            f"на сторінках {ranges([r.index + 1 for r in hit])}; перегляньте їх")
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix=".pdfmrc_", dir=output.parent)
+    os.close(fd)
+    before = source.stat().st_size
+    try:
+        with pikepdf.open(source) as pdf:
+            for r in results:
+                if r.encoded:
+                    replace_page(pdf, pdf.pages[r.index], r.encoded, r.rect)
+                    if r.ocr_pdf:
+                        add_text_layer(pdf, pdf.pages[r.index], r.ocr_pdf, r.rect)
+            pdf.save(tmp, object_stream_mode=pikepdf.ObjectStreamMode.generate, compress_streams=True)
+        verify(source, Path(tmp))
+        kept = os.path.getsize(tmp) >= before
+        if kept:
+            shutil.copyfile(source, tmp)
+            warnings.append("стиснутий файл не менший за оригінал, тому збережено копію оригіналу")
+        try:
+            os.replace(tmp, output)
+        except PermissionError as e:
+            raise PdfMrcError(f"не вдалося записати {output.name}: закрийте його в переглядачі та спробуйте ще раз") from e
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+    done = [r for r in results if r.encoded]
+    worst = min(done, key=lambda r: r.ssim, default=None)
+    res = FileResult(source, output, before, output.stat().st_size, count,
+                     time.perf_counter() - started, kept, warnings=warnings)
+    if worst and not kept:
+        res.worst_ssim, res.worst_page = worst.ssim, worst.index + 1
+        res.low_ssim_pages = sum(r.ssim < SSIM_WARN for r in done)
+    return res
