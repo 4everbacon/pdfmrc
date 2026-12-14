@@ -19,6 +19,8 @@ import cv2
 import numpy as np
 import pymupdf
 
+from .i18n import _
+
 CONFIG = Path.home() / ".pdfmrc" / "scanner.json"
 UNIT = 300 / 25.4            # eSCL міряє область у 1/300 дюйма
 AUTO_TURN = -1               # поворот за напрямком рядків
@@ -88,6 +90,46 @@ class ScanSettings:
 def usual_feed(paper: str) -> tuple[bool, int]:
     """(довгим краєм уперед, поворот), як зазвичай кладуть цей папір: A4 боком, A3 інакше не вміщується."""
     return paper not in ("A3", "Legal"), AUTO_TURN
+
+
+@dataclass
+class Device:
+    """Мережевий сканер і як із ним говорити."""
+    name: str = ""
+    host: str = ""                  # IP-адреса або ім'я в мережі
+    protocol: str = "auto"          # auto (спершу HTTPS, потім HTTP) | https | http
+    port: int = 0                   # 0: 443 для HTTPS, 80 для HTTP
+    path: str = "eSCL"              # корінь eSCL на апараті
+    verify_tls: bool = False        # у більшості БФП сертифікат самопідписаний, перевірити його нема чим
+    legacy_tls: bool = True         # старі шифри: VersaLink погоджується лише на AES256-SHA256
+    timeout: int = 15               # с на звичайний запит
+
+    @property
+    def label(self) -> str:
+        return self.name or self.host
+
+
+PROTOCOLS = ("auto", "https", "http")
+
+
+def parse_address(address: str) -> tuple[str, str | None, int]:
+    """(вузол, протокол з адреси чи None, порт або 0) з того, що вставили в поле адреси."""
+    text = address.strip()
+    scheme = None
+    for s in ("https", "http"):
+        if text.lower().startswith(s + "://"):
+            scheme, text = s, text[len(s) + 3:]
+            break
+    text = text.split("/")[0].strip()
+    port = 0
+    if text.count(":") == 1:
+        text, _sep, tail = text.partition(":")
+        # 9100 це порт друку. Адресу часто копіюють разом із ним.
+        if tail.isdigit() and tail != "9100":
+            port = int(tail)
+    if not text or any(c in text for c in " ?#@"):
+        raise ScanError(_("вкажіть IP-адресу сканера, наприклад 192.168.1.50"))
+    return text, scheme, port
 
 
 @dataclass
@@ -176,31 +218,35 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Scanner:
-    def __init__(self, address: str):
-        host = address.strip().removeprefix("http://").removeprefix("https://").strip("/")
-        # 9100 це порт друку. Адресу часто копіюють разом із ним.
-        host = host.removesuffix(":9100")
-        if not host or any(c in host for c in "/ ?#@"):
-            raise ScanError("вкажіть IP-адресу сканера, наприклад 192.168.1.50")
+    def __init__(self, device: Device | str):
+        if isinstance(device, str):
+            device = Device(host=device)
+        host, scheme, port = parse_address(device.host)
+        self.device = device
         self.host = host
+        self.port = device.port or port
+        self.schemes = [scheme] if scheme and device.protocol == "auto" else \
+            ["https", "http"] if device.protocol == "auto" else [device.protocol]
+        self.root = "/" + device.path.strip("/") if device.path.strip("/") else ""
+        self.timeout = max(3, device.timeout)
         self.base: str | None = None
-        # БФП мають самопідписаний сертифікат, перевірити його нема чим.
         context = ssl.create_default_context()
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
-        # VersaLink погоджується лише на AES256-SHA256, який Python типово вимикає.
-        context.set_ciphers("DEFAULT:@SECLEVEL=1")
+        if not device.verify_tls:
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+        if device.legacy_tls:
+            context.set_ciphers("DEFAULT:@SECLEVEL=1")
         # Без проксі: апарат у локальній мережі.
         self._opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context), _NoRedirect)
 
-    def _request(self, method: str, path: str, body: bytes | None = None, timeout: float = 15):
+    def _request(self, method: str, path: str, body: bytes | None = None, timeout: float | None = None):
         """Повертає (код, заголовки, тіло). Коди помилок HTTP не є винятком."""
         req = urllib.request.Request(self.base + path, data=body, method=method)
         if body is not None:
             req.add_header("Content-Type", "text/xml")
         try:
-            with self._opener.open(req, timeout=timeout) as r:
+            with self._opener.open(req, timeout=timeout or self.timeout) as r:
                 return r.status, r.headers, r.read()
         except urllib.error.HTTPError as e:
             with e:
@@ -209,19 +255,25 @@ class Scanner:
     def _connect(self) -> None:
         if self.base:
             return
-        for scheme in ("https", "http"):
-            self.base = f"{scheme}://{self.host}"
+        host = f"[{self.host}]" if ":" in self.host else self.host
+        for scheme in self.schemes:
+            self.base = f"{scheme}://{host}" + (f":{self.port}" if self.port else "")
             try:
-                if self._request("GET", "/eSCL/ScannerStatus", timeout=6)[0] in (200, 401, 503):
+                if self._request("GET", f"{self.root}/ScannerStatus", timeout=min(6, self.timeout))[0] in (200, 401, 503):
                     return
+            except ssl.SSLCertVerificationError as e:
+                self.base = None
+                raise ScanError(_("сертифікат сканера {host} не пройшов перевірку. Вимкніть перевірку сертифіката "
+                                  "в параметрах сканера").format(host=self.host)) from e
             except (OSError, urllib.error.URLError):
                 pass
         self.base = None
-        raise ScanError(f"сканер {self.host} не відповідає. Перевірте адресу, мережу й чи ввімкнено в апараті eSCL (AirScan).")
+        raise ScanError(_("сканер {host} не відповідає. Перевірте адресу, мережу й чи ввімкнено в апараті "
+                          "eSCL (AirScan).").format(host=self.host))
 
     def capabilities(self) -> ScannerCaps:
         self._connect()
-        code, _, body = self._call("GET", "/eSCL/ScannerCapabilities")
+        code, _hdr, body = self._call("GET", f"{self.root}/ScannerCapabilities")
         if code != 200:
             raise ScanError(f"сканер не повідомив свої можливості (код {code})")
         try:
@@ -232,7 +284,7 @@ class Scanner:
     def status(self) -> tuple[str, str]:
         """(стан апарата, стан автоподавача)."""
         self._connect()
-        code, _, body = self._call("GET", "/eSCL/ScannerStatus")
+        code, _hdr, body = self._call("GET", f"{self.root}/ScannerStatus")
         if code != 200:
             return "Unknown", ""
         try:
@@ -264,7 +316,7 @@ class Scanner:
                 raise ScanError("в автоподавачі немає паперу")
         if state == "Processing":
             raise ScanError("сканер зайнятий іншим завданням, спробуйте трохи згодом")
-        code, headers, _ = self._call("POST", "/eSCL/ScanJobs", body, timeout=60)
+        code, headers, _body = self._call("POST", f"{self.root}/ScanJobs", body, timeout=max(60, self.timeout))
         if code != 201 or not headers.get("Location"):
             raise ScanError({
                 401: "сканер вимагає входу. Дозвольте сканування без входу в налаштуваннях апарата",
@@ -355,7 +407,7 @@ def lines_run_down(page: pymupdf.Page) -> bool | None:
     pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY, alpha=False)
     gray = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, :pix.width]
     ink = (gray < 160).astype(np.uint8)
-    _, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    _n, labels, stats, _c = cv2.connectedComponentsWithStats(ink, connectivity=8)
     w, h = stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]
     letter = (np.maximum(w, h) >= 5) & (np.maximum(w, h) <= 40) & (stats[:, cv2.CC_STAT_AREA] >= 8)
     letter[0] = False
@@ -376,14 +428,14 @@ def _text_lines(gray: np.ndarray, dpi: int) -> list[tuple[int, int, int, int]]:
     """Рамки рядків тексту (x, y, ширина, висота), найдовші першими."""
     s = dpi / 150
     ink = (gray < 160).astype(np.uint8)
-    _, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    _n, labels, stats, _c = cv2.connectedComponentsWithStats(ink, connectivity=8)
     w, h = stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]
     letter = ((np.maximum(w, h) >= 4 * s) & (np.maximum(w, h) <= 40 * s)
               & (stats[:, cv2.CC_STAT_AREA] >= 6 * s * s))
     letter[0] = False
     letters = cv2.morphologyEx(letter[labels].astype(np.uint8), cv2.MORPH_CLOSE,
                                np.ones((1, max(3, round(dpi * 0.04))), np.uint8))
-    _, _, boxes, _ = cv2.connectedComponentsWithStats(letters, connectivity=8)
+    _n, _l, boxes, _c = cv2.connectedComponentsWithStats(letters, connectivity=8)
     found = [tuple(int(v) for v in b[:4]) for b in boxes[1:] if 8 * s <= b[3] <= 45 * s and b[2] >= 4 * b[3]]
     return sorted(found, key=lambda b: -b[2])
 
@@ -473,18 +525,43 @@ def _append(pdf: pymupdf.Document, data: bytes, s: ScanSettings) -> None:
             pdf[i].set_rotation((pdf[i].rotation + 180) % 360)
 
 
-def load_config(path: Path = CONFIG) -> tuple[str, ScanSettings, dict]:
-    """(адреса, параметри, решта збережених полів вікна). Зіпсований файл не заважає працювати."""
+@dataclass
+class Config:
+    devices: list[Device] = field(default_factory=list)
+    current: str = ""                                           # host вибраного апарата
+    settings: dict[str, ScanSettings] = field(default_factory=dict)   # параметри сканування для кожного апарата
+    window: dict = field(default_factory=dict)
+
+    def device(self) -> Device | None:
+        return next((d for d in self.devices if d.host == self.current), self.devices[0] if self.devices else None)
+
+    def settings_for(self, host: str) -> ScanSettings:
+        return self.settings.get(host) or ScanSettings()
+
+
+def _build(kind, raw: dict):
+    known = {f.name for f in fields(kind)}
+    return kind(**{k: v for k, v in raw.items() if k in known})
+
+
+def load_config(path: Path = CONFIG) -> Config:
+    """Зіпсований файл не заважає працювати. Розуміє й старий формат з одним апаратом."""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        known = {f.name: f.type for f in fields(ScanSettings)}
-        settings = ScanSettings(**{k: v for k, v in raw.get("settings", {}).items() if k in known})
-        return str(raw.get("host", "")), settings, dict(raw.get("window", {}))
+        window = dict(raw.get("window", {}))
+        if "devices" not in raw:
+            host = str(raw.get("host", ""))
+            settings = _build(ScanSettings, raw.get("settings", {}))
+            return Config([Device(host=host)] if host else [], host, {host: settings} if host else {}, window)
+        devices = [_build(Device, d) for d in raw["devices"] if isinstance(d, dict) and d.get("host")]
+        settings = {h: _build(ScanSettings, s) for h, s in raw.get("settings", {}).items() if isinstance(s, dict)}
+        return Config(devices, str(raw.get("current", "")), settings, window)
     except (OSError, ValueError, TypeError, AttributeError):
-        return "", ScanSettings(), {}
+        return Config()
 
 
-def save_config(host: str, settings: ScanSettings, window: dict, path: Path = CONFIG) -> None:
+def save_config(config: Config, path: Path = CONFIG) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"host": host, "settings": asdict(settings), "window": window},
-                               ensure_ascii=False, indent=2), encoding="utf-8")
+    data = {"devices": [asdict(d) for d in config.devices], "current": config.current,
+            "settings": {h: asdict(s) for h, s in config.settings.items()}, "window": config.window}
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")

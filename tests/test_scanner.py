@@ -1,3 +1,5 @@
+import json
+import struct
 import io
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -8,7 +10,8 @@ import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 from pdfmrc.scan_dialog import free_path
-from pdfmrc.scanner import (_append, AUTO_TURN, PAPERS, ScanError, Scanner, ScanSettings, fed_other_way, lines_run_down, load_config, upside_down, parse_capabilities, region,
+from pdfmrc.discovery import Found, _services, parse_mdns, parse_ranges, suggested_ranges
+from pdfmrc.scanner import (_append, AUTO_TURN, PAPERS, Config, Device, ScanError, Scanner, ScanSettings, parse_address, fed_other_way, lines_run_down, load_config, upside_down, parse_capabilities, region,
                             save_config, settings_xml, usual_feed)
 
 CAPS = (Path(__file__).parent / "data" / "versalink_c7020.xml").read_bytes()
@@ -170,20 +173,76 @@ def test_stop_cancels_job(mfp, tmp_path):
 
 def test_address():
     assert Scanner(" http://10.0.0.5:9100/ ").host == "10.0.0.5"
+    assert parse_address("https://scan.local:8443/eSCL") == ("scan.local", "https", 8443)
     with pytest.raises(ScanError):
         Scanner("")
+    s = Scanner(Device(host="10.0.0.5", protocol="http", port=8080, path="/escl/"))
+    assert (s.schemes, s.port, s.root) == (["http"], 8080, "/escl")
+
+
+def test_device_with_own_path_and_port():
+    server = FakeMfp(sheets=1)
+    try:
+        host, port = server.address.split(":")
+        caps = Scanner(Device(host=host, port=int(port), protocol="http")).capabilities()
+        assert caps.model == "VersaLink C7020"
+        with pytest.raises(ScanError):
+            Scanner(Device(host=host, port=int(port), protocol="http", path="other", timeout=3)).capabilities()
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_config_and_names(tmp_path):
     path = tmp_path / "x" / "scanner.json"
-    assert load_config(path)[0] == ""
+    assert load_config(path) == Config()
     s = ScanSettings(dpi=400, paper="A3", adjust={"Contrast": 1})
-    save_config("10.0.0.5", s, {"squeeze": False}, path)
-    assert load_config(path) == ("10.0.0.5", s, {"squeeze": False})
+    devices = [Device("Кольоровий", "10.0.0.5"), Device("", "10.0.0.6", protocol="http", port=8080)]
+    config = Config(devices, "10.0.0.6", {"10.0.0.5": s}, {"squeeze": False})
+    save_config(config, path)
+    loaded = load_config(path)
+    assert loaded == config and loaded.device() == devices[1]
+    assert loaded.settings_for("10.0.0.5") == s and loaded.settings_for("10.0.0.6") == ScanSettings()
     path.write_text("{зіпсовано", encoding="utf-8")
-    assert load_config(path)[1] == ScanSettings()
+    assert load_config(path) == Config()
     (tmp_path / "Скан.pdf").touch()
     assert free_path(tmp_path, "Скан").name == "Скан (2).pdf"
+
+
+def test_old_config_becomes_one_device(tmp_path):
+    path = tmp_path / "scanner.json"
+    path.write_text(json.dumps({"host": "10.0.0.5", "settings": {"dpi": 400, "unknown": 1},
+                                "window": {"squeeze": False}}), encoding="utf-8")
+    config = load_config(path)
+    assert config.devices == [Device(host="10.0.0.5")] and config.device().host == "10.0.0.5"
+    assert config.settings_for("10.0.0.5").dpi == 400 and config.window == {"squeeze": False}
+
+
+def test_address_ranges():
+    assert [str(a) for a in parse_ranges("10.0.0.5-7, 10.0.1.9")] == ["10.0.0.5", "10.0.0.6", "10.0.0.7", "10.0.1.9"]
+    assert len(parse_ranges("192.168.1.0/24")) == 254
+    for bad in ("10.0.0.300", "10.0.0.0/8", "10.0.0.9-3"):
+        with pytest.raises(ScanError):
+            parse_ranges(bad)
+    assert suggested_ranges(["192.168.77.201"])[-1] == "192.168.77.0/24"
+
+
+def test_mdns_answer_is_understood():
+    def name(n):
+        return b"".join(bytes([len(p)]) + p.encode() for p in n.split(".")) + b"\0"
+
+    def rec(n, kind, data):
+        return name(n) + struct.pack(">HHIH", kind, 1, 120, len(data)) + data
+    inst = "XC Office._uscans._tcp.local"
+    txt = b"".join(bytes([len(x)]) + x for x in (b"ty=VersaLink C7020", b"rs=eSCL"))
+    answer = (struct.pack(">HHHHHH", 0, 0x8400, 0, 4, 0, 0)
+              + rec("_uscans._tcp.local", 12, name(inst))
+              + rec(inst, 33, struct.pack(">HHH", 0, 0, 443) + name("xc.local"))
+              + rec(inst, 16, txt)
+              + rec("xc.local", 1, bytes([10, 0, 0, 7])))
+    found = _services([("10.0.0.7", *r) for r in parse_mdns(answer)])
+    assert found == [Found("10.0.0.7", "https", 443, "eSCL", "VersaLink C7020")]
+    assert found[0].device() == Device("VersaLink C7020", "10.0.0.7", "https")
 
 
 @pytest.mark.parametrize("landscape", [False, True])

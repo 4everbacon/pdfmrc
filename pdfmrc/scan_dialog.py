@@ -10,8 +10,10 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
-from .scanner import (AUTO_TURN, INTENTS, MODES, PAPERS, ScanError, Scanner, ScannerCaps, ScanResult, ScanSettings,
-                      load_config, region, save_config, usual_feed)
+from .devices import DeviceEditor, FindDialog
+from .i18n import _
+from .scanner import (AUTO_TURN, INTENTS, MODES, PAPERS, Config, Device, ScanError, Scanner, ScannerCaps, ScanResult,
+                      ScanSettings, load_config, region, save_config, usual_feed)
 
 SOURCES = {"feeder": "Автоподавач (усі аркуші з лотка)", "glass": "Скло (один аркуш)"}
 SIDES = {"1": "Одна сторона", "2": "Обидві сторони", "2flip": "Обидві сторони, зворот перевернутий"}
@@ -30,7 +32,7 @@ def free_path(folder: Path, stem: str) -> Path:
 
 
 class Choice:
-    """Список із підписами українською, що віддає внутрішнє значення."""
+    """Список із перекладеними підписами, що віддає внутрішнє значення."""
 
     def __init__(self, parent, row: int, label: str, on_change: Callable[[], None]):
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 10), pady=3)
@@ -41,7 +43,7 @@ class Choice:
 
     def fill(self, options: dict, value) -> None:
         self.keys = list(options)
-        self.box.configure(values=list(options.values()))
+        self.box.configure(values=[_(v) for v in options.values()])
         self.box.current(self.keys.index(value) if value in options else 0)
 
     @property
@@ -60,16 +62,19 @@ class ScanDialog:
         self.caps: ScannerCaps | None = None
         self.scanner: Scanner | None = None
         self.busy = False
-        host, self.saved, window = load_config()
+        self.config: Config = load_config()
+        window = self.config.window
+        device = self.config.device()
+        self.saved = self.config.settings_for(device.host) if device else ScanSettings()
         # Подача й поворот, вибрані востаннє для кожного розміру паперу.
         self.feeds = {k: tuple(v) for k, v in window.get("feeds", {}).items() if k in PAPERS and len(v) == 2}
-        if not host:
+        if not device or device.host not in self.config.settings:
             self.saved.landscape, self.saved.rotate = usual_feed(self.saved.paper)
         folder = Path(window.get("folder", ""))
         self.folder = folder if window.get("folder") and folder.is_dir() else Path.home() / "Documents"
 
         win = self.win = tk.Toplevel(parent)
-        win.title("Сканувати")
+        win.title(_("Сканувати"))
         win.resizable(False, False)
         win.transient(parent)
         win.protocol("WM_DELETE_WINDOW", self.close)
@@ -77,60 +82,159 @@ class ScanDialog:
         box.pack(fill="both", expand=True)
         box.columnconfigure(1, weight=1)
 
-        ttk.Label(box, text="Адреса сканера").grid(row=0, column=0, sticky="w", padx=(0, 10), pady=3)
+        ttk.Label(box, text=_("Сканер")).grid(row=0, column=0, sticky="w", padx=(0, 10), pady=3)
         line = ttk.Frame(box)
         line.grid(row=0, column=1, sticky="ew", pady=3)
         line.columnconfigure(0, weight=1)
-        self.host = ttk.Entry(line)
-        self.host.insert(0, host)
-        self.host.grid(row=0, column=0, sticky="ew", padx=(0, 6))
-        self.host.bind("<Return>", lambda _: self.connect())
-        self.connect_btn = ttk.Button(line, text="Під'єднати", command=self.connect)
+        self.device_box = ttk.Combobox(line, state="readonly", width=34)
+        self.device_box.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        self.device_box.bind("<<ComboboxSelected>>", lambda e: self.device_chosen())
+        self.connect_btn = ttk.Button(line, text=_("Під'єднати"), command=self.connect)
         self.connect_btn.grid(row=0, column=1)
+        tools = ttk.Frame(box)
+        tools.grid(row=1, column=1, sticky="w", pady=(0, 6))
+        self.device_btns = [
+            ttk.Button(tools, text=_("Знайти в мережі…"), command=self.find_devices),
+            ttk.Button(tools, text=_("Додати…"), command=self.add_device),
+            ttk.Button(tools, text=_("Змінити…"), command=self.edit_device),
+            ttk.Button(tools, text=_("Видалити"), command=self.remove_device),
+        ]
+        for i, b in enumerate(self.device_btns):
+            b.grid(row=0, column=i, padx=(0, 4))
 
         labels = (("source", "Звідки"), ("sides", "Сторони"), ("mode", "Колір"), ("dpi", "Роздільність"),
                   ("paper", "Розмір паперу"), ("orient", "Орієнтація аркуша"), ("rotate", "Поворот сторінок"),
                   ("intent", "Тип документа"))
-        self.choices = {k: Choice(box, i, text, self.paper_changed if k == "paper" else self.refresh)
-                        for i, (k, text) in enumerate(labels, 1)}
+        self.choices = {k: Choice(box, i, _(text), self.paper_changed if k == "paper" else self.refresh)
+                        for i, (k, text) in enumerate(labels, 2)}
         self.scales: dict[str, tk.IntVar] = {}
         self.adjust = ttk.Frame(box)
-        self.adjust.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        self.adjust.grid(row=10, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         self.adjust.columnconfigure(1, weight=1)
 
-        ttk.Separator(box).grid(row=10, column=0, columnspan=2, sticky="ew", pady=10)
-        ttk.Label(box, text="Назва файлу").grid(row=11, column=0, sticky="w", padx=(0, 10), pady=3)
+        ttk.Separator(box).grid(row=11, column=0, columnspan=2, sticky="ew", pady=10)
+        ttk.Label(box, text=_("Назва файлу")).grid(row=12, column=0, sticky="w", padx=(0, 10), pady=3)
         self.name = ttk.Entry(box)
-        self.name.insert(0, datetime.now().strftime("Скан %Y-%m-%d %H-%M"))
-        self.name.grid(row=11, column=1, sticky="ew", pady=3)
-        ttk.Label(box, text="Папка").grid(row=12, column=0, sticky="w", padx=(0, 10), pady=3)
+        self.name.insert(0, datetime.now().strftime(_("Скан") + " %Y-%m-%d %H-%M"))
+        self.name.grid(row=12, column=1, sticky="ew", pady=3)
+        ttk.Label(box, text=_("Папка")).grid(row=13, column=0, sticky="w", padx=(0, 10), pady=3)
         line = ttk.Frame(box)
-        line.grid(row=12, column=1, sticky="ew", pady=3)
+        line.grid(row=13, column=1, sticky="ew", pady=3)
         line.columnconfigure(0, weight=1)
         self.where = ttk.Label(line, text=self._short(self.folder))
         self.where.grid(row=0, column=0, sticky="w")
-        self.folder_btn = ttk.Button(line, text="Інша папка…", command=self.pick_folder)
+        self.folder_btn = ttk.Button(line, text=_("Інша папка…"), command=self.pick_folder)
         self.folder_btn.grid(row=0, column=1)
         self.squeeze = tk.BooleanVar(value=window.get("squeeze", True))
-        self.squeeze_box = ttk.Checkbutton(box, text="Одразу стиснути після сканування", variable=self.squeeze)
-        self.squeeze_box.grid(row=13, column=0, columnspan=2, sticky="w", pady=3)
+        self.squeeze_box = ttk.Checkbutton(box, text=_("Одразу стиснути після сканування"), variable=self.squeeze)
+        self.squeeze_box.grid(row=14, column=0, columnspan=2, sticky="w", pady=3)
 
         self.status = ttk.Label(box, text="", wraplength=430, justify="left")
-        self.status.grid(row=14, column=0, columnspan=2, sticky="ew", pady=(8, 4))
+        self.status.grid(row=15, column=0, columnspan=2, sticky="ew", pady=(8, 4))
         foot = ttk.Frame(box)
-        foot.grid(row=15, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        foot.grid(row=16, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         foot.columnconfigure(0, weight=1)
         self.bar = ttk.Progressbar(foot)
         self.bar.grid(row=0, column=0, sticky="ew", padx=(0, 10))
-        self.run_btn = ttk.Button(foot, text="Сканувати", command=self.run_or_stop, state="disabled")
+        self.run_btn = ttk.Button(foot, text=_("Сканувати"), command=self.run_or_stop, state="disabled")
         self.run_btn.grid(row=0, column=1)
 
         self.poll()
-        if host:
+        self.fill_devices()
+        if device:
             self.connect()
         else:
-            self.say("Введіть IP-адресу сканера й натисніть «Під'єднати».")
-            self.host.focus_set()
+            self.say(_("Додайте сканер: знайдіть його в мережі або введіть адресу вручну."))
+
+    # --- апарати
+
+    def fill_devices(self) -> None:
+        devices = self.config.devices
+        self.device_box.configure(values=[f"{d.label} ({d.host})" if d.name and d.name != d.host else d.host
+                                          for d in devices])
+        current = self.config.device()
+        if current:
+            self.device_box.current(devices.index(current))
+            self.config.current = current.host
+        else:
+            self.device_box.set("")
+        self.lock(self.busy)
+
+    def device(self) -> Device | None:
+        i = self.device_box.current()
+        return self.config.devices[i] if 0 <= i < len(self.config.devices) else None
+
+    def remember(self) -> None:
+        try:
+            save_config(self.config)
+        except OSError:
+            pass
+
+    def device_chosen(self) -> None:
+        device = self.device()
+        if not device or device.host == self.config.current and self.caps:
+            return
+        self.config.current = device.host
+        self.saved = self.config.settings_for(device.host)
+        if device.host not in self.config.settings:
+            self.saved.landscape, self.saved.rotate = usual_feed(self.saved.paper)
+        self.remember()
+        self.connect()
+
+    def put_device(self, device: Device, old: Device | None = None) -> None:
+        devices = self.config.devices
+        if old is not None and old in devices:
+            i = devices.index(old)
+            devices[i] = device
+            if old.host != device.host and old.host in self.config.settings:
+                self.config.settings[device.host] = self.config.settings.pop(old.host)
+        else:
+            same = next((d for d in devices if d.host == device.host), None)
+            if same:
+                devices[devices.index(same)] = device
+            else:
+                devices.append(device)
+        self.config.current = device.host
+        self.saved = self.config.settings_for(device.host)
+        self.remember()
+        self.fill_devices()
+        self.connect()
+
+    def add_device(self) -> None:
+        DeviceEditor(self.win, None, lambda d: self.put_device(d), [d.host for d in self.config.devices])
+
+    def edit_device(self) -> None:
+        device = self.device()
+        if device:
+            DeviceEditor(self.win, device, lambda d: self.put_device(d, device),
+                         [d.host for d in self.config.devices if d is not device])
+
+    def remove_device(self) -> None:
+        device = self.device()
+        if not device or not messagebox.askyesno(
+                _("Видалити сканер"), _("Прибрати «{name}» зі списку?").format(name=device.label), parent=self.win):
+            return
+        self.config.devices.remove(device)
+        self.config.settings.pop(device.host, None)
+        self.config.current = self.config.devices[0].host if self.config.devices else ""
+        self.remember()
+        self.caps = self.scanner = None
+        self.fill_devices()
+        self.run_btn.configure(state="disabled")
+        if self.config.devices:
+            self.device_chosen()
+        else:
+            self.say(_("Додайте сканер: знайдіть його в мережі або введіть адресу вручну."))
+
+    def find_devices(self) -> None:
+        def add(found: list[Device]) -> None:
+            # Уже відомі апарати лишаються зі своєю назвою й параметрами.
+            self.config.devices += [d for d in found if not any(x.host == d.host for x in self.config.devices)]
+            self.config.current = found[-1].host
+            self.caps = None
+            self.fill_devices()
+            self.device_chosen()
+        FindDialog(self.win, [d.host for d in self.config.devices], add)
 
     @staticmethod
     def _short(path: Path) -> str:
@@ -141,28 +245,29 @@ class ScanDialog:
         self.status.configure(text=text)
 
     def pick_folder(self) -> None:
-        if d := filedialog.askdirectory(parent=self.win, title="Куди зберігати скани", initialdir=self.folder):
+        if d := filedialog.askdirectory(parent=self.win, title=_("Куди зберігати скани"), initialdir=self.folder):
             self.folder = Path(d)
             self.where.configure(text=self._short(self.folder))
 
     # --- під'єднання
 
     def connect(self) -> None:
-        if self.busy:
+        device = self.device()
+        if self.busy or not device:
             return
-        address = self.host.get()
         self.lock(True)
+        self.caps = None
         self.run_btn.configure(state="disabled")
-        self.say("Під'єднуюся…")
+        self.say(_("Під'єднуюся до {name}…").format(name=device.label))
 
         def work():
             try:
-                scanner = Scanner(address)
-                self.events.put(("ready", scanner, scanner.capabilities(), scanner.status()[1]))
+                scanner = Scanner(device)
+                self.events.put(("ready", device, scanner, scanner.capabilities(), scanner.status()[1]))
             except ScanError as e:
                 self.events.put(("offline", str(e)))
             except Exception as e:
-                self.events.put(("offline", f"несподівана помилка: {e}"))
+                self.events.put(("offline", _("несподівана помилка: {e}").format(e=e)))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -182,7 +287,7 @@ class ScanDialog:
         for row, (key, label) in enumerate((k, v) for k, v in ADJUST.items() if k in caps.ranges):
             low, high, normal = caps.ranges[key]
             var = self.scales[key] = tk.IntVar(value=max(low, min(high, s.adjust.get(key, normal))))
-            ttk.Label(self.adjust, text=label, width=20).grid(row=row, column=0, sticky="w")
+            ttk.Label(self.adjust, text=_(label), width=20).grid(row=row, column=0, sticky="w")
             shown = ttk.Label(self.adjust, width=4, anchor="e", text=f"{var.get():+d}")
             scale = ttk.Scale(self.adjust, from_=low, to=high, value=var.get(),
                               command=lambda v, var=var, shown=shown: (var.set(round(float(v))),
@@ -191,12 +296,14 @@ class ScanDialog:
             self.sliders[key] = (scale, shown)
             shown.grid(row=row, column=2)
         if self.scales:
-            ttk.Button(self.adjust, text="Типові значення", command=self.reset_adjust
+            ttk.Button(self.adjust, text=_("Типові значення"), command=self.reset_adjust
                        ).grid(row=len(self.scales), column=1, sticky="e", pady=(4, 0))
         self.refresh(initial=True)
 
     def reset_adjust(self) -> None:
         """Повертає повзунки до типових значень апарата: на VersaLink C7020 вони дали найкращий результат."""
+        if not self.caps:
+            return
         for key, (scale, shown) in self.sliders.items():
             normal = self.caps.ranges[key][2]
             scale.set(normal)
@@ -219,7 +326,7 @@ class ScanDialog:
         self.choices["dpi"].fill({r: f"{r} dpi" for r in src.resolutions}, s.dpi)
         self.choices["intent"].fill({i: INTENTS[i] for i in src.intents if i in INTENTS} or {"": "Типовий"}, s.intent)
         self.choices["paper"].fill(
-            {k: f"{k} ({a:g} × {b:g} мм)" for k, (a, b) in PAPERS.items()}, s.paper)
+            {k: f"{k} ({a:g} × {b:g} " + _("мм") + ")" for k, (a, b) in PAPERS.items()}, s.paper)
         for choice in self.choices.values():
             choice.enable(not self.busy)
         self.choices["sides"].enable(not self.busy and not glass)
@@ -248,8 +355,13 @@ class ScanDialog:
     def lock(self, busy: bool) -> None:
         self.busy = busy
         state = "disabled" if busy else "normal"
-        for w in (self.host, self.connect_btn, self.name, self.folder_btn, self.squeeze_box):
+        for w in (self.connect_btn, self.name, self.folder_btn, self.squeeze_box, *self.device_btns):
             w.configure(state=state)
+        self.device_box.configure(state="disabled" if busy else "readonly")
+        if not self.config.devices:
+            self.connect_btn.configure(state="disabled")
+            for b in self.device_btns[2:]:
+                b.configure(state="disabled")
         for key, choice in self.choices.items():
             choice.enable(not busy and not (key == "sides" and self.choices["source"].value == "glass"))
         if busy:
@@ -262,24 +374,22 @@ class ScanDialog:
     def run_or_stop(self) -> None:
         if self.busy:
             self.stop.set()
-            self.run_btn.configure(state="disabled", text="Зупиняю…")
+            self.run_btn.configure(state="disabled", text=_("Зупиняю…"))
             return
         stem = self.name.get().strip().removesuffix(".pdf").rstrip(". ")
         if not stem or any(c in stem for c in '<>:"/\\|?*'):
-            self.say('Назва файлу порожня або містить заборонені символи < > : " / \\ | ? *')
+            self.say(_('Назва файлу порожня або містить заборонені символи') + ' < > : " / \\ | ? *')
             return
         settings, output = self.settings(), free_path(self.folder, stem)
         self.feeds[settings.paper] = (settings.landscape, settings.rotate)
-        try:
-            save_config(self.host.get().strip(), settings, {"folder": str(self.folder), "squeeze": self.squeeze.get(),
-                                                            "feeds": self.feeds})
-        except OSError:
-            pass    # незбережені налаштування не привід не сканувати
+        self.config.settings[self.config.current] = settings
+        self.config.window.update({"folder": str(self.folder), "squeeze": self.squeeze.get(), "feeds": self.feeds})
+        self.remember()     # незбережені налаштування не привід не сканувати
         self.saved = settings
         self.stop.clear()
         self.lock(True)
-        self.run_btn.configure(text="Зупинити", state="normal")
-        self.say("Запускаю сканування…")
+        self.run_btn.configure(text=_("Зупинити"), state="normal")
+        self.say(_("Запускаю сканування…"))
 
         def work():
             try:
@@ -289,7 +399,7 @@ class ScanDialog:
             except ScanError as e:
                 self.events.put(("failed", str(e)))
             except Exception as e:
-                self.events.put(("failed", f"несподівана помилка: {e}"))
+                self.events.put(("failed", _("несподівана помилка: {e}").format(e=e)))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -300,22 +410,29 @@ class ScanDialog:
             except queue.Empty:
                 break
             if kind == "ready":
-                self.scanner, caps, adf = data
+                device, scanner, caps, adf = data
                 self.lock(False)
+                if device is not self.device():
+                    continue        # поки під'єднувалися, вибрали інший апарат
+                self.scanner = scanner
                 self.show_caps(caps)
-                paper = {"ScannerAdfLoaded": " У лотку автоподавача є папір.",
-                         "ScannerAdfEmpty": " Лоток автоподавача порожній."}.get(adf, "")
+                if not device.name:
+                    device.name = caps.model
+                    self.remember()
+                    self.fill_devices()
+                paper = {"ScannerAdfLoaded": _("У лотку автоподавача є папір."),
+                         "ScannerAdfEmpty": _("Лоток автоподавача порожній.")}.get(adf, "")
                 if str(self.run_btn["state"]) == "normal":
-                    self.say(f"{caps.model} готовий.{paper}")
+                    self.say(_("{model} готовий.").format(model=caps.model) + (" " + paper if paper else ""))
             elif kind == "offline":
                 self.lock(False)
                 self.run_btn.configure(state="disabled")
                 self.say(data[0][0].upper() + data[0][1:])
             elif kind == "page":
-                self.say(f"Отримано сторінок: {data[0]}")
+                self.say(_("Отримано сторінок: {n}").format(n=data[0]))
             elif kind == "failed":
                 self.lock(False)
-                self.run_btn.configure(text="Сканувати", state="normal")
+                self.run_btn.configure(text=_("Сканувати"), state="normal")
                 self.say(data[0][0].upper() + data[0][1:])
             elif kind == "done" and self.finish(data[0]):
                 return
@@ -324,7 +441,7 @@ class ScanDialog:
     def finish(self, result: ScanResult) -> bool:
         """Передає скан головному вікну. Після попередження лишається відкритим, стискати не поспішає."""
         self.lock(False)
-        self.run_btn.configure(text="Сканувати", state="normal")
+        self.run_btn.configure(text=_("Сканувати"), state="normal")
         self.on_done(result.path, self.squeeze.get() and not result.warning)
         if result.warning:
             self.say(f"{result.path.name}: {result.warning}")
@@ -334,9 +451,9 @@ class ScanDialog:
 
     def close(self) -> None:
         if self.busy and str(self.run_btn["state"]) != "disabled":
-            if not messagebox.askyesno("Триває сканування", "Зупинити сканування?", parent=self.win):
+            if not messagebox.askyesno(_("Триває сканування"), _("Зупинити сканування?"), parent=self.win):
                 return
             self.stop.set()
-            self.say("Зупиняю…")
+            self.say(_("Зупиняю…"))
             return
         self.win.destroy()
