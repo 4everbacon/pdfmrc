@@ -30,6 +30,34 @@ SELECTED_FILL, SELECTED_LINE, CURRENT_LINE = "#cfe3ff", "#2f7de1", "#f0a020"
 KEY_A, KEY_L, KEY_R = 65, 76, 82
 
 
+def work_area(widget: tk.Misc | None = None) -> tuple[int, int, int, int] | None:
+    """Робоча область (без панелі завдань) монітора, де стоїть вікно: left, top, right, bottom. Не Windows — None."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+    user32 = ctypes.windll.user32
+    user32.MonitorFromWindow.restype = wintypes.HMONITOR
+    user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user32.GetParent.restype = wintypes.HWND
+    user32.GetParent.argtypes = [wintypes.HWND]
+    try:
+        hwnd = user32.GetParent(widget.winfo_id()) if widget is not None else None
+        monitor = user32.MonitorFromWindow(hwnd, 2)    # MONITOR_DEFAULTTONEAREST
+        info = MonitorInfo(cbSize=ctypes.sizeof(MonitorInfo))
+        if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            return None
+    except (OSError, AttributeError):
+        return None
+    rc = info.rcWork
+    return rc.left, rc.top, rc.right, rc.bottom
+
+
 class Pages:
     """Що користувач зробив зі сторінками: порядок, поворот, видалення. Файл не чіпає до apply."""
 
@@ -503,9 +531,9 @@ class PreviewDialog:
         foot.columnconfigure(0, weight=1)
         ttk.Label(foot, text=_("Перетягніть сторінку мишею, щоб змінити порядок. Ctrl і Shift виділяють кілька, "
                                "Ctrl+A усі."), foreground="#666").grid(row=0, column=0, sticky="w")
-        ttk.Button(foot, text=_("Залишити як є"), command=self.keep).grid(row=0, column=1, padx=(0, 6))
         self.save_btn = ttk.Button(foot, text=_("Зберегти"), command=self.save)
-        self.save_btn.grid(row=0, column=2)
+        self.save_btn.grid(row=0, column=1)
+        self.normal_geometry: str | None = None
 
         win.bind("<Delete>", lambda e: self.delete())
         win.bind("<Control-KeyPress>", self.control_key)
@@ -538,21 +566,46 @@ class PreviewDialog:
             self.mode_btn.configure(text=_("▤ Стрічка на весь екран"))
             self.grid = ThumbGrid(self.body, self, GRID_THUMB)
             self.grid.frame.grid(row=0, column=0, sticky="nsew")
-            if self.win.state() == "zoomed":
-                self.win.state("normal")
+            self.restore_size()
         else:
             self.mode_btn.configure(text=_("▦ Сітка"))
             self.grid = ThumbGrid(self.body, self, SIDE_THUMB, columns=1)
             self.grid.frame.grid(row=0, column=0, sticky="nsw", padx=(0, 8))
             self.strip = PageStrip(self.body, self)
             self.strip.frame.grid(row=0, column=1, sticky="nsew")
-            self.win.state("zoomed")
+            self.fill_screen()
         self.win.update_idletasks()
         target = page if page is not None else (self.selected[0] if self.selected else self.current)
         if self.strip and target is not None:
             self.win.after(50, lambda: self.strip and self.strip.show(target))
         if target is not None:
             self.win.after(60, lambda: self.grid and self.grid.see(target))
+
+    def fill_screen(self) -> None:
+        """Розгорнути вікно на робочу область екрана.
+
+        state("zoomed") тут не годиться: дочірнє (transient) вікно Windows розгортає на весь монітор, і низ із
+        кнопкою «Зберегти» ховається під панеллю завдань.
+        """
+        win = self.win
+        if self.normal_geometry is None:
+            self.normal_geometry = win.geometry()
+        area = work_area(win)
+        if area is None:
+            win.state("zoomed")
+            return
+        left, top, right, bottom = area
+        win.update_idletasks()
+        side = max(0, win.winfo_rootx() - win.winfo_x())
+        title = max(0, win.winfo_rooty() - win.winfo_y())
+        win.geometry(f"{right - left - 2 * side}x{bottom - top - title - side}+{left}+{top}")
+
+    def restore_size(self) -> None:
+        if self.win.state() == "zoomed":
+            self.win.state("normal")
+        if self.normal_geometry:
+            self.win.geometry(self.normal_geometry)
+            self.normal_geometry = None
 
     def toggle_mode(self) -> None:
         self.show_mode("strip" if self.mode == "grid" else "grid")
@@ -722,6 +775,15 @@ class PreviewDialog:
         self.status.configure(text=text)
 
     def keep(self) -> None:
+        """Закриття хрестиком: якщо щось змінено, спитати, чи зберегти."""
+        if self.pages.changed:
+            answer = messagebox.askyesnocancel(_("Перегляд скану"), _("Зберегти зміни в порядку сторінок?"),
+                                               parent=self.win)
+            if answer is None:
+                return
+            if answer:
+                self.save()
+                return
         self.finish()
 
     def save(self) -> None:
