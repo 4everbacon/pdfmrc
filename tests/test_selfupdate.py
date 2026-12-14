@@ -165,8 +165,17 @@ def test_apply_replaces_folder_and_keeps_user_files(tmp_path):
     assert (install / "мої нотатки.txt").read_text(encoding="utf-8") == "лишити"
     assert not (install / "_internal" / "only_old.dll").exists()               # старі бібліотеки не тягнемо
     assert selfupdate.old_dir(install).exists()
+    assert not install.with_name("pdfmrc.old").exists()                       # поруч нічого не з'являється
     selfupdate.cleanup(install).join(10)
-    assert not selfupdate.old_dir(install).exists()
+    assert not selfupdate.staging_dir(install).exists()
+
+
+def test_cleanup_leaves_user_backup(tmp_path):
+    install = fake_install(tmp_path / "pdfmrc", b"", b"", b"")
+    backup = tmp_path / "pdfmrc.old"
+    backup.mkdir()
+    assert selfupdate.cleanup(install) is None
+    assert backup.exists()
 
 
 def test_apply_untouched_presets_take_new_default(tmp_path):

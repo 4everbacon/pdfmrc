@@ -3,9 +3,9 @@
 Поки програма працює, її exe й _internal зайняті, тож замінює папку вже нова версія:
 1. Стара завантажує архів релізу поруч із папкою програми, звіряє sha256 із GitHub і розпаковує.
 2. Запускає розпаковану нову pdfmrc-gui.exe з --apply-update <папка> <pid> і закривається.
-3. Нова чекає, поки стара закриється, перейменовує папку на «.old», копіює себе на її місце,
-   переносить файли користувача (свій presets.toml тощо) і запускає встановлену програму.
-4. Встановлена під час запуску прибирає «.old» і завантаження.
+3. Нова чекає, поки стара закриється, переносить папку програми в .pdfmrc-update/old, копіює себе
+   на її місце, переносить файли користувача (свій presets.toml тощо) і запускає встановлену з --updated.
+4. Запущена з --updated прибирає .pdfmrc-update (і завантаження, і стару версію).
 Якщо перейменувати не вдалося (працює ще одне вікно чи pdfmrc.exe), стара папка лишається як була.
 
 Отже --apply-update мають розуміти всі майбутні версії, а архів — зберігати назву й папку pdfmrc/.
@@ -30,6 +30,7 @@ from . import __version__, updates
 from .i18n import _
 
 APPLY = "--apply-update"
+UPDATED = "--updated"           # з ним запускає встановлену програму та, що її оновила
 STAGING = ".pdfmrc-update"
 GUI_EXE = "pdfmrc-gui.exe"
 TOP = "pdfmrc"
@@ -52,12 +53,13 @@ def install_dir() -> Path | None:
     return Path(sys.executable).resolve().parent
 
 
-def old_dir(install: Path) -> Path:
-    return install.with_name(install.name + ".old")
-
-
 def staging_dir(install: Path) -> Path:
     return install.parent / STAGING
+
+
+def old_dir(install: Path) -> Path:
+    """Куди відкладається стара версія; лежить усередині папки завантаження, щоб прибирати одним махом."""
+    return staging_dir(install) / "old"
 
 
 def _writable(folder: Path) -> bool:
@@ -234,11 +236,12 @@ def apply(install: Path, pid: int, new: Path | None = None) -> Path:
     old = old_dir(install)
     if old.exists():
         shutil.rmtree(old, ignore_errors=True)
+    old.parent.mkdir(parents=True, exist_ok=True)
     try:
         _rename(install, old)
     except OSError as e:
         raise UpdateFailed(_("не вдалося замінити папку програми: її файли ще зайняті. Закрийте всі вікна "
-                             "pdfmrc і командний рядок pdfmrc.exe, тоді спробуйте ще раз. ({e})").format(e=e)) from e
+                             "pdfmrc і командний рядок pdfmrc.exe, тоді спробуйте ще раз.")) from e
     try:
         shutil.copytree(new, install)
         keep_user_files(old, install)
@@ -249,24 +252,27 @@ def apply(install: Path, pid: int, new: Path | None = None) -> Path:
     return install
 
 
-def start(install: Path) -> None:
-    subprocess.Popen([str(install / GUI_EXE)], cwd=str(install), close_fds=True)
+def start(install: Path, updated: bool = True) -> None:
+    """Запускає встановлену програму; з updated вона прибере після себе завантаження й стару версію."""
+    subprocess.Popen([str(install / GUI_EXE)] + ([UPDATED] if updated else []), cwd=str(install), close_fds=True)
 
 
 def cleanup(install: Path | None = None) -> threading.Thread | None:
-    """Після оновлення прибирає стару папку й завантаження (у фоні: файли можуть ще звільнятися)."""
+    """Прибирає завантаження й стару версію (у фоні: файли можуть ще звільнятися).
+
+    Викликається лише після оновлення: інше вікно програми могло саме завантажувати нову версію.
+    """
     install = install or install_dir()
     if install is None:
         return None
-    leftovers = [p for p in (old_dir(install), staging_dir(install)) if p.exists()]
-    if not leftovers:
+    folder = staging_dir(install)
+    if not folder.exists():
         return None
 
     def work():
         for _attempt in range(30):
-            for p in leftovers:
-                shutil.rmtree(p, ignore_errors=True)
-            if not any(p.exists() for p in leftovers):
+            shutil.rmtree(folder, ignore_errors=True)
+            if not folder.exists():
                 return
             time.sleep(1)
 

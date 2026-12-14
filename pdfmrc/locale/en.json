@@ -350,12 +350,14 @@
  "замало місця на диску: потрібно приблизно {mb} МБ": "not enough disk space: about {mb} MB needed",
  "контрольна сума архіву не збігається, файл пошкоджено під час завантаження": "the archive checksum does not match, the file was damaged while downloading",
  "не вдалося завантажити: {e}": "download failed: {e}",
- "не вдалося замінити папку програми: її файли ще зайняті. Закрийте всі вікна pdfmrc і командний рядок pdfmrc.exe, тоді спробуйте ще раз. ({e})": "could not replace the program folder: its files are still in use. Close all pdfmrc windows and the pdfmrc.exe command line, then try again. ({e})",
  "не вдалося розпакувати: {e}": "could not unpack: {e}",
  "не вдалося скопіювати нову версію: {e}": "could not copy the new version: {e}",
  "не знайдено {name} у папці програми": "{name} not found in the program folder",
  "немає права запису в папку {folder}": "no permission to write to {folder}",
  "програма запущена з вихідного коду, оновіть її через git або pip": "the program runs from source code, update it with git or pip",
  "стара версія не закрилася": "the old version did not close",
- "у випуску {version} немає архіву для Windows": "release {version} has no Windows archive"
+ "у випуску {version} немає архіву для Windows": "release {version} has no Windows archive",
+ "Нову версію готово. Коли закінчите, натисніть «Перезапустити».": "The new version is ready. When you are done, click Restart.",
+ "Перезапустити": "Restart",
+ "не вдалося замінити папку програми: її файли ще зайняті. Закрийте всі вікна pdfmrc і командний рядок pdfmrc.exe, тоді спробуйте ще раз.": "could not replace the program folder: its files are still in use. Close all pdfmrc windows and the pdfmrc.exe command line, then try again."
 }

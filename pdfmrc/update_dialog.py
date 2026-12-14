@@ -25,6 +25,7 @@ class UpdateDialog:
         self.events: queue.Queue = queue.Queue()
         self.stop = threading.Event()
         self.thread: threading.Thread | None = None
+        self.new: Path | None = None
         win = self.win = tk.Toplevel(parent)
         win.title(_("Оновлення pdfmrc"))
         win.transient(parent)
@@ -103,14 +104,9 @@ class UpdateDialog:
                         self.status.configure(text=_("Розпаковую…"))
                 elif kind == "ready":
                     self.progress.stop()
-                    self.status.configure(text=_("Перезапускаю…"))
-                    self.win.update()
-                    try:
-                        selfupdate.launch_apply(data[0])
-                    except OSError as e:
-                        self.fail(str(e))
-                        return
-                    self.on_restart()
+                    self.progress.configure(mode="determinate", maximum=1, value=1)
+                    self.new = data[0]
+                    self.restart()
                     return
                 elif kind == "cancelled":
                     self.cleanup()
@@ -123,11 +119,27 @@ class UpdateDialog:
             pass
         self.win.after(100, self.poll)
 
+    def restart(self) -> None:
+        """Перезапуск у нову версію; якщо поки завантажувалося почали сканувати чи стискати, чекаємо на кнопку."""
+        if not self.can_close():
+            self.status.configure(text=_("Нову версію готово. Коли закінчите, натисніть «Перезапустити»."))
+            self.go_btn.configure(state="normal", text=_("Перезапустити"), command=self.restart)
+            return
+        self.status.configure(text=_("Перезапускаю…"))
+        self.go_btn.configure(state="disabled")
+        self.win.update()
+        try:
+            selfupdate.launch_apply(self.new)
+        except OSError as e:
+            self.fail(str(e))
+            return
+        self.on_restart()
+
     def fail(self, text: str) -> None:
         self.progress.stop()
         self.progress.configure(mode="determinate", value=0)
         self.status.configure(text=_("Не вдалося оновити: {e}").format(e=text), foreground="#b42318")
-        self.go_btn.configure(state="normal", text=_("Спробувати ще раз"))
+        self.go_btn.configure(state="normal", text=_("Спробувати ще раз"), command=self.go)
         self.cleanup()
 
     def cleanup(self) -> None:
@@ -139,6 +151,8 @@ class UpdateDialog:
             self.stop.set()
             self.cancel_btn.configure(state="disabled")
             return
+        if self.new is not None:          # завантажили, але передумали перезапускати
+            self.cleanup()
         self.win.destroy()
 
 

@@ -442,12 +442,15 @@ def main() -> None:
         import ctypes
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     i18n.init()
-    if update_dialog.handle_argv(sys.argv[1:]):
+    args = sys.argv[1:]
+    if update_dialog.handle_argv(args):
         return
-    selfupdate.cleanup()
+    if selfupdate.UPDATED in args:
+        args.remove(selfupdate.UPDATED)
+        selfupdate.cleanup()
     root = tk.Tk()
     try:
-        App(root, sys.argv[1:])
+        App(root, args)
     except PresetError as e:
         root.withdraw()
         messagebox.showerror(_("Помилка у presets.toml"), str(e))
