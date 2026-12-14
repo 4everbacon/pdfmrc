@@ -6,6 +6,7 @@ $py = if (Test-Path .venv\Scripts\python.exe) { ".venv\Scripts\python.exe" } els
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $version = & $py -c "import pdfmrc; print(pdfmrc.__version__)"
 Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, pdfmrc\presets.toml dist\pdfmrc\
+Copy-Item -Recurse -Force licenses dist\pdfmrc\
 $zip = "dist\pdfmrc-$version-windows-x64.zip"
 Compress-Archive -Force -Path dist\pdfmrc -DestinationPath $zip
 Write-Output $zip

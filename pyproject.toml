@@ -9,7 +9,7 @@ description = "Compress scanned PDFs with MRC and scan from network MFPs over eS
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/*"]
 authors = [{ name = "4everbacon" }]
 keywords = ["pdf", "mrc", "compression", "scanner", "escl", "airscan"]
 classifiers = [

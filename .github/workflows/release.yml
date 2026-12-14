@@ -31,5 +31,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $version = "${{ github.ref_name }}".TrimStart("v")
-          $notes = python packaging/release_notes.py $version
-          gh release create "${{ github.ref_name }}" "dist/pdfmrc-$version-windows-x64.zip" --title "pdfmrc $version" --notes "$notes"
+          python packaging/release_notes.py $version notes.md
+          gh release create "${{ github.ref_name }}" "dist/pdfmrc-$version-windows-x64.zip" --title "pdfmrc $version" --notes-file notes.md

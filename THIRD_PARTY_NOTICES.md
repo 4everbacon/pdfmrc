@@ -7,7 +7,8 @@
 [RapidOCR](https://github.com/RapidAI/RapidOCR) project and taken unchanged from the
 `rapidocr-onnxruntime` 1.2.3 package.
 
-Licensed under the Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
+Copyright (c) PaddlePaddle Authors. Licensed under the Apache License, Version 2.0;
+the full text is in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt).
 
 ## Python packages
 

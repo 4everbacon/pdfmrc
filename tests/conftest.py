@@ -1,0 +1,21 @@
+"""Тести не мають залежати від налаштувань того, хто їх запускає, і не мають їх змінювати."""
+import os
+import tempfile
+
+import pytest
+
+# Домашня папка підміняється до імпорту pdfmrc: шляхи до налаштувань обчислюються під час імпорту.
+_HOME = tempfile.mkdtemp(prefix="pdfmrc-home-")
+os.environ["USERPROFILE"] = os.environ["HOME"] = _HOME
+
+from pdfmrc import i18n  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def ukrainian(monkeypatch):
+    """Тексти в тестах українські, тому мова завжди українська, хоч би якою була мова системи."""
+    monkeypatch.setattr(i18n, "system_language", lambda: "uk")
+    i18n.set_language("uk")
+    yield
+    i18n.set_language("uk")
+    i18n.SETTINGS.unlink(missing_ok=True)
