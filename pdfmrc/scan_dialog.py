@@ -56,8 +56,11 @@ class Choice:
 
 
 class ScanDialog:
-    def __init__(self, parent: tk.Tk, on_done: Callable[[Path, bool], None]):
-        self.on_done = on_done
+    def __init__(self, parent: tk.Tk, on_done: Callable[[Path, bool, list | None], None],
+                 on_review: Callable[[Path], None] = lambda path: None):
+        """on_done(файл, чи стискати, план перегляду); on_review(файл) — скан отримано, зараз його
+        переглянуть, а потім стиснуть."""
+        self.on_done, self.on_review = on_done, on_review
         self.events: queue.Queue = queue.Queue()
         self.stop = threading.Event()
         self.caps: ScannerCaps | None = None
@@ -453,9 +456,11 @@ class ScanDialog:
         self.run_btn.configure(text=_("Сканувати"), state="normal")
         squeeze, on_done = self.squeeze.get() and not result.warning, self.on_done
         if self.preview.get():
-            PreviewDialog(self.win.master, result.path, lambda path: on_done(path, squeeze))
+            if squeeze:
+                self.on_review(result.path)
+            PreviewDialog(self.win.master, result.path, lambda path, plan: on_done(path, squeeze, plan))
         else:
-            on_done(result.path, squeeze)
+            on_done(result.path, squeeze, None)
         if result.warning:
             self.say(f"{result.path.name}: {result.warning}")
             return False

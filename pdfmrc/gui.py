@@ -13,9 +13,10 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from . import clipboard, filedrop, i18n, ocr, result_dialog, selfupdate, update_dialog, updates
+from .ahead import Ahead, Plan
 from .cli import format_percent, format_size
 from .i18n import _
-from .pipeline import SSIM_WARN, FileResult, Job, compress, default_jobs, init_worker, straightened_text
+from .pipeline import SSIM_WARN, FileResult, Job, PdfMrcError, compress, default_jobs, init_worker, straightened_text
 from .presets import PresetError, load_presets, make_params
 from .report import write_report
 from .scan_dialog import ScanDialog
@@ -82,6 +83,7 @@ class App:
         self.stop = threading.Event()
         self.finished: list[Path] = []          # що стиснуто за останній запуск, для вікна «Готово»
         self.worker: threading.Thread | None = None
+        self.ahead: Ahead | None = None         # скан, який стискається, поки його переглядають
         self.details: dict[str, str] = {}
         self.outputs: dict[str, Path] = {}
         self.folder: Path | None = None
@@ -213,7 +215,8 @@ class App:
             self.update_dialog = UpdateDialog(self.root, release, self.can_restart, self.restart_for_update)
 
     def can_restart(self) -> bool:
-        if self.worker or (self.scan_dialog and self.scan_dialog.win.winfo_exists() and self.scan_dialog.busy):
+        if self.worker or self.ahead or (self.scan_dialog and self.scan_dialog.win.winfo_exists()
+                                         and self.scan_dialog.busy):
             messagebox.showinfo(_("Оновлення pdfmrc"), _("Дочекайтеся кінця стискання чи сканування, тоді "
                                                          "оновіть програму."))
             return False
@@ -266,7 +269,7 @@ class App:
     def change_language(self, code: str) -> bool:
         if code == i18n.current():
             return True
-        if self.worker or (self.scan_dialog and self.scan_dialog.win.winfo_exists()):
+        if self.worker or self.ahead or (self.scan_dialog and self.scan_dialog.win.winfo_exists()):
             messagebox.showinfo(_("Мова"), _("Мову можна змінити, коли нічого не стискається й вікно сканування "
                                              "закрите."))
             return False
@@ -297,9 +300,33 @@ class App:
         if self.scan_dialog and self.scan_dialog.win.winfo_exists():
             self.scan_dialog.win.lift()
         else:
-            self.scan_dialog = ScanDialog(self.root, self.scanned)
+            self.scan_dialog = ScanDialog(self.root, self.scanned, self.start_ahead)
 
-    def scanned(self, path: Path, squeeze: bool) -> None:
+    def start_ahead(self, path: Path) -> None:
+        """Скан отримано: стискаємо його у фоні, поки людина переглядає сторінки."""
+        if self.worker or self.ahead:
+            return                          # ядра й пам'ять зайняті; цей файл стиснеться після перегляду
+        try:
+            try:
+                engine = ocr.resolve(ocr.chosen_engine()) if ocr.layer_enabled() else None
+            except ocr.OcrUnavailable:
+                engine = None               # про це запитаємо перед самим стисканням
+            self.ahead = Ahead(path, self.make_job(engine))
+        except Exception:       # noqa: BLE001 — виграш у часі не вартий помилки: стиснемо після перегляду
+            self.ahead = None
+
+    def drop_ahead(self) -> None:
+        if self.ahead:
+            self.ahead.close()
+            self.ahead = None
+
+    def make_job(self, engine: str | None) -> Job:
+        params = make_params(self.presets[list(self.presets)[self.preset.current()]])
+        return Job(params, ocr=engine, deskew=self.deskew.get())
+
+    def scanned(self, path: Path, squeeze: bool, plan: Plan | None = None) -> None:
+        if self.ahead and self.ahead.path == path.resolve():
+            self.ahead.reviewed(plan)
         self.add([path])
         if squeeze and not self.worker:
             self.run_or_stop()
@@ -313,6 +340,8 @@ class App:
             self.where.configure(text=str(self.folder))
 
     def clear(self) -> None:
+        if self.ahead and self.ahead.plan is not None:      # ще не переглянутий скан до списку не потрапив
+            self.drop_ahead()
         self.tree.delete(*self.tree.get_children())
         self.details.clear()
         self.outputs.clear()
@@ -376,11 +405,6 @@ class App:
             names = "\n".join(existing[:8]) + ("\n…" if len(existing) > 8 else "")
             if not messagebox.askyesno(_("Файли вже існують"), _("Перезаписати попередні результати?") + f"\n\n{names}"):
                 return
-        try:
-            params = make_params(self.presets[list(self.presets)[self.preset.current()]])
-        except PresetError as e:
-            messagebox.showerror(_("Профіль"), str(e))
-            return
         engine = None
         if ocr.layer_enabled():
             try:
@@ -389,12 +413,19 @@ class App:
                 if not messagebox.askyesno(_("Текстовий шар"), _("Не вийде додати текстовий шар: {e}\n\n"
                                                                  "Стиснути без нього?").format(e=e)):
                     return
+        try:
+            job = self.make_job(engine)
+        except PresetError as e:
+            messagebox.showerror(_("Профіль"), str(e))
+            return
+        ahead = None
+        if self.ahead and self.ahead.plan is not None:
+            ahead, self.ahead = self.ahead, None
         self.stop.clear()
         self.finished = []
         self.lock(True)
         self.progress.configure(maximum=len(items), value=0)
-        self.worker = threading.Thread(target=self.work, args=(items, Job(params, ocr=engine, deskew=self.deskew.get()),
-                                                               self.report.get()), daemon=True)
+        self.worker = threading.Thread(target=self.work, args=(items, job, self.report.get(), ahead), daemon=True)
         self.worker.start()
 
     def lock(self, busy: bool) -> None:
@@ -405,7 +436,7 @@ class App:
         self.preset.configure(state="disabled" if busy else "readonly")
         self.run_btn.configure(state="normal", text=_("Зупинити") if busy else _("Стиснути"))
 
-    def work(self, items, job: Job, report: bool) -> None:
+    def work(self, items, job: Job, report: bool, ahead: Ahead | None = None) -> None:
         """Працює в окремому потоці, тому з вікном спілкується лише через чергу."""
         put = self.events.put
         try:
@@ -421,7 +452,15 @@ class App:
 
                     put(("page", item, n, 0, 1))
                     try:
-                        result = compress(src, dst, job, pool, tick)
+                        result = None
+                        if ahead and ahead.fits(src, job):
+                            try:
+                                result = compress(src, dst, job, ahead.pool, tick, ahead.ready())
+                            except (Cancelled, PdfMrcError):
+                                raise
+                            except Exception:       # noqa: BLE001 — фонова робота зламалася: рахуємо заново
+                                pass
+                        result = result or compress(src, dst, job, pool, tick)
                         put(("done", item, result))
                         if report:
                             write_report(result, dst.with_suffix(".report.html"))
@@ -432,6 +471,8 @@ class App:
         except Exception as e:
             put(("fatal", str(e)))
         finally:
+            if ahead:
+                ahead.close()
             put(("end",))
 
     def poll(self) -> None:
@@ -492,6 +533,7 @@ class App:
             self.root.withdraw()
             if self.worker:
                 self.worker.join(timeout=30)
+        self.drop_ahead()
         self.root.destroy()
 
 

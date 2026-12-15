@@ -7,11 +7,11 @@ import os
 import shutil
 import tempfile
 import time
-from concurrent.futures import Executor
-from dataclasses import dataclass, field
+from concurrent.futures import Executor, Future
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 import cv2
 import numpy as np
@@ -288,8 +288,23 @@ def straightened_text(result: FileResult) -> str:
         pages=ranges(list(angles)), angle=max(map(abs, angles.values())))
 
 
+def _pages(args: list[tuple], pool: Executor | None, ready: dict[int, Future]) -> Iterator[PageResult]:
+    """Результати сторінок по порядку; ready — те, що вже обробляється чи оброблено наперед."""
+    if not pool:
+        yield from (process_page(*a) for a in args)
+        return
+    futures = [ready.get(i) or pool.submit(process_page, *a) for i, a in enumerate(args)]
+    try:
+        for i, f in enumerate(futures):
+            yield replace(f.result(), index=i)
+    finally:
+        for f in futures:
+            f.cancel()
+
+
 def compress(source: Path, output: Path, job: Job, pool: Executor | None = None,
-             progress: Callable[[int, int], None] | None = None) -> FileResult:
+             progress: Callable[[int, int], None] | None = None, ready: dict[int, Future] | None = None) -> FileResult:
+    """ready — результати process_page, отримані наперед (номер сторінки → Future з того самого pool)."""
     started = time.perf_counter()
     source, output = Path(source), Path(output)
     if source.resolve() == output.resolve():
@@ -306,12 +321,14 @@ def compress(source: Path, output: Path, job: Job, pool: Executor | None = None,
 
     args = [(str(source), source.stat().st_mtime, i, job) for i in range(count)]
     results: list[PageResult] = []
+    pages = _pages(args, pool, ready or {})
     try:
-        for r in (pool.map(process_page, *zip(*args)) if pool else (process_page(*a) for a in args)):
+        for r in pages:
             results.append(r)
             if progress:
                 progress(len(results), count)
     finally:
+        pages.close()
         _open.cache_clear()
 
     warnings = []

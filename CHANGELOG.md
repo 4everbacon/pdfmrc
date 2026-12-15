@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Changed
+- A scan starts compressing as soon as it arrives, while you are still reviewing its pages. Reordering, deleting and
+  turning pages does not start it over.
 - The version in ⚙ and `--version` says `rel` for the released program and `dev` when run from source.
 
 ## 0.5.0 — 2026-12-15

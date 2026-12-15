@@ -489,7 +489,9 @@ class PageStrip:
 
 
 class PreviewDialog:
-    def __init__(self, parent, path: Path, on_close: Callable[[Path], None]):
+    def __init__(self, parent, path: Path, on_close: Callable[[Path, list | None], None]):
+        """on_close(файл, план): план — номер у скані й поворот кожної сторінки; None, якщо змін не збережено."""
+        self.plan: list[tuple[int, int]] | None = None
         self.path, self.on_close = path, on_close
         self.doc = pymupdf.open(path)
         self.pages = Pages(len(self.doc), [p.rotation for p in self.doc])
@@ -791,6 +793,7 @@ class PreviewDialog:
             try:
                 self.doc.close()
                 save_pages(self.path, self.pages)
+                self.plan = [(i, self.pages.turn[i]) for i in self.pages.order]
             except (OSError, RuntimeError, ValueError) as e:
                 messagebox.showerror(_("Помилка"), _("Не вдалося зберегти зміни: {e}").format(e=e), parent=self.win)
                 self.doc = pymupdf.open(self.path)
@@ -801,4 +804,4 @@ class PreviewDialog:
         if not self.doc.is_closed:
             self.doc.close()
         self.win.destroy()
-        self.on_close(self.path)
+        self.on_close(self.path, self.plan)
