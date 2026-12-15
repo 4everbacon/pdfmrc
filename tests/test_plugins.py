@@ -14,6 +14,15 @@ def result_actions(paths):
 '''
 
 
+@pytest.fixture(scope="module")
+def root():
+    """Одне вікно Tk на модуль: повторне створення Tk у тому самому процесі на Windows інколи не знаходить tk.tcl."""
+    win = tk.Tk()
+    win.withdraw()
+    yield win
+    win.destroy()
+
+
 @pytest.fixture
 def plugin_dir(tmp_path, monkeypatch):
     folder = tmp_path / "ext"
@@ -47,21 +56,26 @@ def test_broken_plugin_is_reported_not_raised(plugin_dir):
     plugins.load(force=True)
     actions = plugins.result_actions([])
     assert len(actions) == 1
-    assert any("broken_plugin.py" in e for e in plugins.errors) and any("ой" in e for e in plugins.errors)
+    assert any(e.startswith("broken_plugin.py: ") for e in plugins.errors) and any("ой" in e for e in plugins.errors)
 
 
-def test_result_dialog_shows_plugin_button(plugin_dir, tmp_path):
+def test_result_dialog_names_broken_plugin(plugin_dir, tmp_path, root):
+    (plugin_dir / "broken_plugin.py").write_text("import модуль_якого_немає\n", encoding="utf-8")
     pdf = tmp_path / "a.pdf"
     pdf.write_bytes(b"%PDF-1.4")
     plugins.load(force=True)
-    root = tk.Tk()
-    root.withdraw()
-    try:
-        dialog = result_dialog.ResultDialog(root, [pdf], "Готово")
-        buttons = [w for w in dialog.win.winfo_children()[0].winfo_children() if w.winfo_class() == "TButton"]
-        button = next(b for b in buttons if b.cget("text") == "Позначити")
-        button.invoke()
-        assert dialog.status.cget("text") == "позначено 1"
-        dialog.close()
-    finally:
-        root.destroy()
+    dialog = result_dialog.ResultDialog(root, [pdf], "Готово")
+    assert "broken_plugin.py" in dialog.status.cget("text")
+    dialog.close()
+
+
+def test_result_dialog_shows_plugin_button(plugin_dir, tmp_path, root):
+    pdf = tmp_path / "a.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    plugins.load(force=True)
+    dialog = result_dialog.ResultDialog(root, [pdf], "Готово")
+    buttons = [w for w in dialog.win.winfo_children()[0].winfo_children() if w.winfo_class() == "TButton"]
+    button = next(b for b in buttons if b.cget("text") == "Позначити")
+    button.invoke()
+    assert dialog.status.cget("text") == "позначено 1"
+    dialog.close()

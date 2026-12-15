@@ -403,5 +403,6 @@
  "це не той файл моделі: потрібен {name}": "this is not the right model file: {name} is needed",
  "є лише в повній збірці програми": "only in the full build of the program",
  "є лише в повній збірці програми (архів із «-full» у назві). Читає українську краще, ніж Windows без мовного пакета, і не потребує прав адміністратора.": "only in the full build of the program (the archive with “-full” in its name). Reads Ukrainian better than Windows without the language pack and needs no administrator rights.",
- "Помилка розширення: {e}": "Plugin error: {e}"
+ "Помилка розширення: {e}": "Plugin error: {e}",
+ "Розширення не працює: {names}": "Plugin not working: {names}"
 }

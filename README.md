@@ -187,7 +187,8 @@ or list its folder in `~/.pdfmrc/app.json` as `"plugin_dirs": ["C:\\path\\to\\fo
 `result_actions(paths)` and returns `(label, hint, action)` tuples; each becomes a button in the "Done" window.
 The action gets the file paths and the window and may return a line of text to show. Details are in
 `pdfmrc/plugins.py`. A plugin runs with the program's rights, so use only code you trust. In the built program it
-can import only what the build contains: the standard library, Tkinter, PyMuPDF, NumPy, pikepdf, OpenCV, Pillow.
+can import only what the build contains: the standard library modules the program itself uses, Tkinter,
+PyMuPDF, NumPy, pikepdf, OpenCV, Pillow. Plugins that fail to load are named in the "Done" window.
 
 ## Translations
 

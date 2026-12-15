@@ -78,6 +78,9 @@ class ResultDialog:
 
         self.status = ttk.Label(box, text="", foreground="#1a7f37", wraplength=460)
         self.status.grid(row=row, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        if plugins.errors:
+            failed = ", ".join(dict.fromkeys(e.split(": ", 1)[0] for e in plugins.errors))
+            self.say(_("Розширення не працює: {names}").format(names=failed), error=True)
         foot = ttk.Frame(box)
         foot.grid(row=row + 1, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         foot.columnconfigure(0, weight=1)

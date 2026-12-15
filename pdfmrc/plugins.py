@@ -31,7 +31,7 @@ SETTING = "plugin_dirs"
 Action = tuple[str, str, Callable]
 
 _loaded: list[ModuleType] | None = None
-errors: list[str] = []
+errors: list[str] = []      # «назва: подробиці»; назву показує вікно «Готово»
 
 
 def plugin_dirs() -> list[Path]:
@@ -59,7 +59,7 @@ def load(force: bool = False) -> list[ModuleType]:
                 _loaded.append(module)
             except Exception:
                 sys.modules.pop(name, None)
-                errors.append(f"{path}: {traceback.format_exc(limit=3)}")
+                errors.append(f"{path.name}: {path}\n{traceback.format_exc(limit=3)}")
     return _loaded
 
 
