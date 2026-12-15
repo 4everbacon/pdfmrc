@@ -12,6 +12,8 @@ from .shapes import OVERPRINT, Cell, Rule, draw_rules, drop_inside, erase_rules,
 NEAR_STAMP_SAT = 10
 FILL_CONTRAST = 110
 DARK_FILL = 90
+WEAK_FILL = 247        # світліша частина заливки, яка торкається впевнено знайденої
+WEAK_CHROMA = 14       # ...якщо вона кольорова, а не просто пожовклий папір
 PALE_CONTRAST = 90
 PALE_INK = 190
 PALE_MARK = 20         # слабкий штрих на блідій клітинці темніший за неї щонайменше на стільки
@@ -95,7 +97,23 @@ def find_fills(rgb: np.ndarray, dpi: float) -> tuple[np.ndarray, np.ndarray]:
     under = cv2.morphologyEx(soft, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
     mask = (darkness_image(under) < 235).astype(np.uint8)
     # Обідок печатки буває до 2 мм завширшки; заливкою вважаємо лише ширше.
-    wide = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((_odd(dpi * 0.1),) * 2, np.uint8))
+    kernel = np.ones((_odd(dpi * 0.1),) * 2, np.uint8)
+    wide = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+    if wide.any():
+        # Блідий рядок таблиці лежить на самій межі порогу й розпадався б на шматки з темними краями.
+        # Тому, де заливку знайдено впевнено, беремо її всю, разом зі світлішими місцями того самого рядка.
+        # Колір міряємо після розмиття: поодиноке зерно сканера теж кольорове.
+        tone = cv2.GaussianBlur(under, (0, 0), dpi * 0.02)
+        weak = (darkness_image(tone) < WEAK_FILL) & (np.ptp(tone, axis=2) >= WEAK_CHROMA)
+        # Але розмиття яскравої клітинки витікає на папір, тож там, де він білий, заливки немає.
+        toned = (darkness_image(under) < WEAK_FILL + 4).astype(np.uint8)
+        weak &= cv2.morphologyEx(toned, cv2.MORPH_CLOSE, np.ones((_odd(dpi * 0.02),) * 2, np.uint8)) > 0
+        weak = cv2.morphologyEx(weak.astype(np.uint8), cv2.MORPH_OPEN, kernel)
+        n, labels, area = _components(weak)
+        seeds = np.bincount(labels[wide > 0], minlength=n)
+        keep = seeds >= 0.05 * area
+        keep[0] = False
+        wide |= keep[labels].astype(np.uint8)
     return wide.astype(bool), under
 
 
@@ -341,6 +359,9 @@ def split(rgb: np.ndarray, dpi: float, p: Params) -> Layers:
             corners, one = np.round(cell.corners).astype(np.int32), np.zeros(text.shape, np.uint8)
             cv2.fillPoly(one, [corners], 1)
             body |= one
+            if darkness_image(np.uint8([[cell.color]]))[0, 0] > PALE_INK:
+                # Маска заливки не завжди доходить до ліній, і зерно в цій смужці стало б чорними рисками.
+                text &= (one == 0) | fills | (gray < PALE_INK)
             core |= cv2.erode(one, np.ones((_odd(mdpi * 0.045),) * 2, np.uint8))
             cv2.polylines(paint, [corners], True, cell.color, _odd(mdpi * 0.06))
             cv2.fillPoly(paint, [corners], cell.color)

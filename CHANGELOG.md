@@ -6,6 +6,11 @@
 - Drop PDF files or folders on the main window, or copy them in Explorer and press Ctrl+V (works with any
   keyboard layout).
 
+### Fixed
+- Compression failed with "The truth value of an array…" on pages with a group of pale table rows.
+- Pale coloured table rows no longer break into patches with black specks around the text, and pale green cells no
+  longer turn blue.
+
 ## 0.4.0 — 2026-12-15
 
 ### Added

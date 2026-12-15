@@ -20,6 +20,9 @@ COLOR_JUMP = 50
 OVERPRINT = 60       # відмінність друку від заливки під ним
 PALE_STEP = 4        # на скільки бліда клітинка темніша за сусідній папір
 SAME_FILL = 30       # клітинки з меншою різницею кольору отримують спільний колір
+REACH_TONE = 10      # слабша барва між заливкою й лінією таблиці це вже папір
+REACH_HUE = 0.45
+SAME_HUE = 0.25      # ...якщо й відтінок той самий: блідо-зелена й блідо-блакитна різняться саме ним
 
 
 @dataclass
@@ -395,6 +398,51 @@ def _edge(mask: np.ndarray, first: bool) -> tuple[float, float]:
     return float(np.median(pos - slope * rows)) - 0.5, float(slope)
 
 
+def _same_fill(a: np.ndarray, b: np.ndarray) -> bool:
+    """Той самий колір заливки: густота фарби на скані гуляє, а її відтінок ні."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    if np.abs(a - b).max() > SAME_FILL:
+        return False
+    # У майже білих клітинок відтінок випадковий, тож для них суворіша сама різниця.
+    if min(np.linalg.norm(255 - a), np.linalg.norm(255 - b)) < 20:
+        return bool(np.abs(a - b).max() <= SAME_FILL / 2)
+    return _hue_gap(a, b) <= SAME_HUE
+
+
+def _hue_gap(a: np.ndarray, b: np.ndarray) -> float:
+    """Різниця відтінків двох заливок. Відтінок це напрямок від білого до кольору."""
+    da, db = 255 - np.asarray(a, float), 255 - np.asarray(b, float)
+    return float(np.linalg.norm(da / max(np.linalg.norm(da), 1e-3) - db / max(np.linalg.norm(db), 1e-3)))
+
+
+def _reach_rule(rules: list[Rule], soft: np.ndarray, skip: np.ndarray, box: tuple[int, int, int, int],
+                outward: int, color: np.ndarray, dpi: float) -> Rule | None:
+    """Лінія таблиці збоку від заливки, якщо аж до неї тягнеться той самий відтінок, хоч і блідіший.
+
+    Сканер передає бліду фарбу нерівно, і знайдена заливка може обірватися посеред клітинки.
+    """
+    x, y, w, h = box
+    mid, edge = y + h / 2, x if outward < 0 else x + w
+    ahead = [(outward * (float(v.across(mid)) - edge), v) for v in rules
+             if not v.horizontal and v.span[0] <= mid <= v.span[1]]
+    gap, rule = min((a for a in ahead if a[0] > 0), key=lambda a: a[0], default=(0, None))
+    if rule is None:
+        return None
+    inset = round(h * 0.2)
+    step = max(4, round(dpi * 0.08))
+    stop = int(gap - dpi * 0.02)
+    for start in range(0, max(stop, 1), step):
+        a, b = sorted((edge + outward * start, edge + outward * min(start + step, max(stop, 1))))
+        part = np.s_[y + inset:y + h - inset, max(a, 0):b]
+        pixels = soft[part][~skip[part]]
+        if len(pixels) < 20:                         # суцільна літера: судити ні з чого
+            continue
+        tone = np.median(pixels, axis=0)
+        if np.linalg.norm(255 - tone) < REACH_TONE or _hue_gap(tone, color) > REACH_HUE:
+            return None
+    return rule
+
+
 def _stepped(found: list, level: np.ndarray, dpi: float) -> list:
     """Лишає клітинки з різким перепадом яскравості на краю: тінь на папері темнішає поступово.
 
@@ -429,14 +477,15 @@ def _stepped(found: list, level: np.ndarray, dpi: float) -> list:
             pending.append((cell, pairs))
     grown = True
     while grown and pending:
-        grown = False
-        for item in pending[:]:
-            cell, pairs = item
+        grown, waiting = False, []
+        for cell, pairs in pending:
             if any(accepted[o].mean() > 0.5 and abs(np.median(level[o]) - np.median(level[i])) < PALE_STEP
                    for o, i in pairs):
                 accept(cell)
-                pending.remove(item)
                 grown = True
+            else:
+                waiting.append((cell, pairs))       # не pending.remove(): масиви numpy не можна порівнювати через ==
+        pending = waiting
     return done
 
 
@@ -468,8 +517,12 @@ def find_cells(rgb: np.ndarray, fills: np.ndarray, text: np.ndarray, rules: list
         if min(w, h) < dpi * 0.06:
             continue
         # Нахил таблиці малий, тому справжня клітинка майже заповнює свій прямокутник.
-        if area < 0.85 * cv2.minAreaRect(cv2.findNonZero(m.astype(np.uint8)))[1][0] \
-                * cv2.minAreaRect(cv2.findNonZero(m.astype(np.uint8)))[1][1]:
+        box = cv2.minAreaRect(cv2.findNonZero(m.astype(np.uint8)))[1]
+        solid = area
+        if level is not None and area > 0.5 * box[0] * box[1]:
+            # Жирний напис вирізає з короткої блідої клітинки помітну частину, але заливка під ним є.
+            solid += (halo[y:y + h, x:x + w] & ~m).sum()
+        if solid < 0.85 * box[0] * box[1]:
             continue
         padded = cv2.copyMakeBorder(m.astype(np.uint8), 1, 1, 1, 1, cv2.BORDER_CONSTANT)
         inner = cv2.erode(padded, np.ones((_odd(dpi * 0.02),) * 2, np.uint8))[1:-1, 1:-1] > 0
@@ -491,6 +544,8 @@ def find_cells(rgb: np.ndarray, fills: np.ndarray, text: np.ndarray, rules: list
             o, a, size = (y, x, w) if horizontal else (x, y, h)
             mid = size / 2
             rule = _side(rules, horizontal, (a, a + size), o + offset + slope * mid, reach)
+            if rule is None and not horizontal and level is None:
+                rule = _reach_rule(rules, soft, halo, (x, y, w, h), 1 if sides else -1, color, dpi)
             ruled += rule is not None
             if rule is None:
                 # Між двома заливками край розмитий: заходимо під сусідню, інакше між ними буде білий просвіт.
@@ -516,7 +571,7 @@ def find_cells(rgb: np.ndarray, fills: np.ndarray, text: np.ndarray, rules: list
     cells, palette = [], []
     for corners, color, area in sorted(found, key=lambda f: -f[2]):
         for group in palette:
-            if np.abs(group[0][0] - color).max() <= SAME_FILL:
+            if _same_fill(group[0][0], color):
                 group[0].append(color)
                 group[1].append(area)
                 group[2].append(corners)
