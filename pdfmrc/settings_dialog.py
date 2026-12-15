@@ -9,7 +9,7 @@ import webbrowser
 from tkinter import ttk
 from typing import Callable
 
-from . import __version__, i18n, result_dialog, updates
+from . import i18n, result_dialog, updates, version_label
 from .i18n import _
 from .ocr_settings import OcrSettings
 
@@ -55,7 +55,7 @@ class SettingsDialog:
 
         ttk.Separator(box).grid(row=1, column=0, columnspan=2, sticky="ew", pady=12)
         ttk.Label(box, text=_("Версія:")).grid(row=2, column=0, sticky="w")
-        ttk.Label(box, text=f"pdfmrc {__version__}").grid(row=2, column=1, sticky="w")
+        ttk.Label(box, text=f"pdfmrc {version_label()}").grid(row=2, column=1, sticky="w")
         self.check_btn = ttk.Button(box, text=_("Перевірити оновлення"), command=self.check)
         self.check_btn.grid(row=3, column=0, sticky="w", pady=(8, 0))
         self.result = ttk.Frame(box)

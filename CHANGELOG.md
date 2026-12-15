@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- The version in ⚙ and `--version` says `rel` for the released program and `dev` when run from source.
+
 ## 0.5.0 — 2026-12-15
 
 ### Added

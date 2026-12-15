@@ -10,7 +10,7 @@ from pathlib import Path
 
 from tqdm import tqdm
 
-from . import __version__, i18n, ocr
+from . import i18n, ocr, version_label
 from .i18n import _
 from .pdfbuild import find_jbig2
 from .pipeline import SSIM_WARN, FileResult, Job, PdfMrcError, compress, default_jobs, init_worker, straightened_text
@@ -48,7 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--report", action="store_true", help=_("HTML-порівняння 3 випадкових сторінок"))
     g.add_argument("--jobs", type=int, default=None, help=_("кількість процесів"))
     g.add_argument("--lang", choices=list(i18n.LANGUAGES), help=_("мова повідомлень і звіту (типово мова системи)"))
-    p.add_argument("--version", action="version", version=f"pdfmrc {__version__}")
+    p.add_argument("--version", action="version", version=f"pdfmrc {version_label()}")
     return p
 
 
