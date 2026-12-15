@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 — 2026-12-15
 
 ### Added
 - Drop PDF files or folders on the main window, or copy them in Explorer and press Ctrl+V (works with any
