@@ -180,6 +180,15 @@ The full build with RapidOCR: `pip install -e .[exe,ocr]`, then the same script 
 
 `pdfmrc/glyphless.ttf` (the empty font of the text layer) is made by `packaging/make_glyphless_font.py`.
 
+## Plugins
+
+Your own actions on finished files, kept outside the program: put a `*_plugin.py` file into `~/.pdfmrc/plugins`
+or list its folder in `~/.pdfmrc/app.json` as `"plugin_dirs": ["C:\\path\\to\\folder"]`. A plugin defines
+`result_actions(paths)` and returns `(label, hint, action)` tuples; each becomes a button in the "Done" window.
+The action gets the file paths and the window and may return a line of text to show. Details are in
+`pdfmrc/plugins.py`. A plugin runs with the program's rights, so use only code you trust. In the built program it
+can import only what the build contains: the standard library, Tkinter, PyMuPDF, NumPy, pikepdf, OpenCV, Pillow.
+
 ## Translations
 
 Texts in the code are Ukrainian and serve as keys; translations live in `pdfmrc/locale/<code>.json`.

@@ -8,7 +8,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import clipboard, i18n
+from . import clipboard, i18n, plugins
 from .i18n import _
 from .cli import format_size
 
@@ -68,11 +68,18 @@ class ResultDialog:
                                                                         padx=(0, 6), pady=2)
         ttk.Button(box, text=_("Показати в папці"), command=self.reveal).grid(row=5, column=0, sticky="ew",
                                                                               padx=(0, 6), pady=2)
+        row = 6
+        for label, hint, action in plugins.result_actions(self.paths):
+            ttk.Button(box, text=label, command=lambda a=action: self.run_plugin(a)).grid(
+                row=row, column=0, sticky="ew", padx=(0, 6), pady=2)
+            ttk.Label(box, text=hint, foreground="#555", wraplength=300, justify="left").grid(
+                row=row, column=1, sticky="w")
+            row += 1
 
         self.status = ttk.Label(box, text="", foreground="#1a7f37", wraplength=460)
-        self.status.grid(row=6, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        self.status.grid(row=row, column=0, columnspan=2, sticky="w", pady=(10, 0))
         foot = ttk.Frame(box)
-        foot.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        foot.grid(row=row + 1, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         foot.columnconfigure(0, weight=1)
         self.offer = tk.BooleanVar(value=True)
         ttk.Checkbutton(foot, text=_("Показувати це вікно після сканування й стискання"), variable=self.offer,
@@ -84,6 +91,15 @@ class ResultDialog:
         win.transient(parent)
         center(win, parent)
         copy.focus_set()
+
+    def run_plugin(self, action) -> None:
+        try:
+            message = action(list(self.paths), self.win)
+        except Exception as e:      # чуже розширення не має валити вікно
+            self.say(_("Помилка розширення: {e}").format(e=e), error=True)
+            return
+        if message and self.win.winfo_exists():
+            self.say(str(message))
 
     def say(self, text: str, error: bool = False) -> None:
         self.status.configure(text=text, foreground="#b42318" if error else "#1a7f37")

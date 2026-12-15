@@ -1,0 +1,67 @@
+"""Розширення: завантаження з папки й кнопки у вікні «Готово»."""
+import json
+import tkinter as tk
+
+import pytest
+
+from pdfmrc import i18n, plugins, result_dialog
+
+PLUGIN = '''
+import helper_mod
+
+def result_actions(paths):
+    return [("Позначити", "пояснення", lambda paths, win: helper_mod.mark(paths))]
+'''
+
+
+@pytest.fixture
+def plugin_dir(tmp_path, monkeypatch):
+    folder = tmp_path / "ext"
+    folder.mkdir()
+    (folder / "my_plugin.py").write_text(PLUGIN, encoding="utf-8")
+    (folder / "helper_mod.py").write_text("def mark(paths):\n    return 'позначено ' + str(len(paths))\n",
+                                          encoding="utf-8")
+    (folder / "other.py").write_text("raise RuntimeError('не розширення, не мав завантажитися')\n",
+                                     encoding="utf-8")
+    settings = tmp_path / "app.json"
+    settings.write_text(json.dumps({plugins.SETTING: [str(folder)]}), encoding="utf-8")
+    monkeypatch.setattr(i18n.app_settings, "__defaults__", (settings,))
+    monkeypatch.setattr(plugins, "PLUGIN_DIR", tmp_path / "немає")
+    yield folder
+    plugins.load(force=True)
+
+
+def test_loads_plugins_and_their_helpers(plugin_dir, tmp_path):
+    modules = plugins.load(force=True)
+    assert [m.__name__ for m in modules] == ["pdfmrc_plugin_my_plugin"]
+    actions = plugins.result_actions([tmp_path / "a.pdf"])
+    assert [a[:2] for a in actions] == [("Позначити", "пояснення")]
+    assert actions[0][2]([tmp_path / "a.pdf"], None) == "позначено 1"
+    assert plugins.errors == []
+
+
+def test_broken_plugin_is_reported_not_raised(plugin_dir):
+    (plugin_dir / "broken_plugin.py").write_text("import модуль_якого_немає\n", encoding="utf-8")
+    (plugin_dir / "bad_hook_plugin.py").write_text("def result_actions(paths):\n    raise ValueError('ой')\n",
+                                            encoding="utf-8")
+    plugins.load(force=True)
+    actions = plugins.result_actions([])
+    assert len(actions) == 1
+    assert any("broken_plugin.py" in e for e in plugins.errors) and any("ой" in e for e in plugins.errors)
+
+
+def test_result_dialog_shows_plugin_button(plugin_dir, tmp_path):
+    pdf = tmp_path / "a.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    plugins.load(force=True)
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        dialog = result_dialog.ResultDialog(root, [pdf], "Готово")
+        buttons = [w for w in dialog.win.winfo_children()[0].winfo_children() if w.winfo_class() == "TButton"]
+        button = next(b for b in buttons if b.cget("text") == "Позначити")
+        button.invoke()
+        assert dialog.status.cget("text") == "позначено 1"
+        dialog.close()
+    finally:
+        root.destroy()

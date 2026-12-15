@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Plugins: a `*_plugin.py` file in `~/.pdfmrc/plugins` (or in a folder listed under `"plugin_dirs"` in
+  `~/.pdfmrc/app.json`) can add buttons to the "Done" window. See `pdfmrc/plugins.py`.
+
 ## 0.3.0 — 2026-12-14
 
 ### Added
