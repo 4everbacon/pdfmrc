@@ -15,7 +15,7 @@ from tkinter import filedialog, messagebox, ttk
 from . import clipboard, filedrop, i18n, ocr, result_dialog, selfupdate, update_dialog, updates
 from .cli import format_percent, format_size
 from .i18n import _
-from .pipeline import SSIM_WARN, FileResult, Job, compress, default_jobs, init_worker
+from .pipeline import SSIM_WARN, FileResult, Job, compress, default_jobs, init_worker, straightened_text
 from .presets import PresetError, load_presets, make_params
 from .report import write_report
 from .scan_dialog import ScanDialog
@@ -54,9 +54,15 @@ def target_for(source: Path, folder: Path | None) -> Path:
     return (folder or source.parent) / f"{source.stem}_mrc.pdf"
 
 
+DESKEW = "deskew"                              # ключ налаштування в app.json
+
+
 def describe(result: FileResult) -> str:
     lines = [_("{name}: {pages} с., {seconds:.0f} с").format(name=result.source.name, pages=result.pages,
                                                              seconds=result.seconds)]
+    if result.straightened:
+        text = straightened_text(result)
+        lines.append(text[0].upper() + text[1:])
     if result.worst_page:
         lines.append(_("Найнижчий SSIM: {ssim:.4f} (сторінка {page})").format(ssim=result.worst_ssim,
                                                                              page=result.worst_page))
@@ -143,7 +149,12 @@ class App:
         self.report = tk.BooleanVar(value=False)
         self.report_box = ttk.Checkbutton(opts, text=_("Створити звіт-порівняння з оригіналом (HTML)"),
                                           variable=self.report)
-        self.report_box.grid(row=2, column=0, columnspan=3, sticky="w")
+        self.report_box.grid(row=3, column=0, columnspan=3, sticky="w")
+        self.deskew = tk.BooleanVar(value=bool(i18n.app_settings().get(DESKEW, True)))
+        self.deskew_box = ttk.Checkbutton(opts, text=_("Вирівнювати криво відскановані сторінки"),
+                                          variable=self.deskew, command=lambda: SettingsDialog.remember(
+                                              DESKEW, self.deskew.get()))
+        self.deskew_box.grid(row=2, column=0, columnspan=3, sticky="w")
 
         foot = ttk.Frame(box)
         foot.grid(row=4, column=0, sticky="ew", pady=(10, 0))
@@ -382,12 +393,14 @@ class App:
         self.finished = []
         self.lock(True)
         self.progress.configure(maximum=len(items), value=0)
-        self.worker = threading.Thread(target=self.work, args=(items, Job(params, ocr=engine), self.report.get()), daemon=True)
+        self.worker = threading.Thread(target=self.work, args=(items, Job(params, ocr=engine, deskew=self.deskew.get()),
+                                                               self.report.get()), daemon=True)
         self.worker.start()
 
     def lock(self, busy: bool) -> None:
         state = "disabled" if busy else "normal"
-        for b in (self.add_files_btn, self.add_dir_btn, self.clear_btn, self.where_btn, self.report_box):
+        for b in (self.add_files_btn, self.add_dir_btn, self.clear_btn, self.where_btn, self.report_box,
+                  self.deskew_box):
             b.configure(state=state)
         self.preset.configure(state="disabled" if busy else "readonly")
         self.run_btn.configure(state="normal", text=_("Зупинити") if busy else _("Стиснути"))

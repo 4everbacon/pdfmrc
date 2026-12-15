@@ -5,6 +5,8 @@
 ### Added
 - Drop PDF files or folders on the main window, or copy them in Explorer and press Ctrl+V (works with any
   keyboard layout).
+- Pages that were scanned crooked are straightened during compression (a checkbox in the main window, on by default;
+  `--deskew` on the command line).
 
 ### Fixed
 - Compression failed with "The truth value of an array…" on pages with a group of pale table rows.

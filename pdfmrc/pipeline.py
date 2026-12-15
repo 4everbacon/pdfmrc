@@ -18,7 +18,7 @@ import numpy as np
 import pikepdf
 import pymupdf
 
-from . import ocr as ocr_mod
+from . import deskew, ocr as ocr_mod
 from .i18n import _
 from .layers import Params, darkness_image, flatten, split
 from .shapes import draw_rules
@@ -54,6 +54,7 @@ class Job:
     jbig2: str | None = None
     ocr: str | None = None          # рушій розпізнавання для текстового шару (ocr.ENGINES без auto)
     ocr_lang: str = "ukr+eng"
+    deskew: bool = False            # вирівнювати сторінки, що пройшли через сканер криво
 
 
 @dataclass
@@ -65,6 +66,7 @@ class PageResult:
     ssim: float = 1.0
     lost: int = 0
     added: int = 0
+    angle: float = 0.0           # на скільки градусів сторінку вирівняно
     note: str | None = None      # чому сторінку лишили без змін
 
 
@@ -80,6 +82,7 @@ class FileResult:
     worst_ssim: float = 1.0
     worst_page: int = 0
     low_ssim_pages: int = 0
+    straightened: dict[int, float] = field(default_factory=dict)    # номер сторінки: кут, градусів
     warnings: list[str] = field(default_factory=list)
 
 
@@ -192,20 +195,25 @@ def count_changes(before: np.ndarray, after: np.ndarray, dpi: float,
     return _count_marks(lost, old, dpi), _count_marks(added, new, dpi)
 
 
-def _rule_zone(layers, rect, page: pymupdf.Page) -> np.ndarray:
-    """Маска перемальованих ліній у тому вигляді, у якому сторінку рендерить перегляд на 200 dpi."""
-    h, w = layers.text.shape
-    zone = draw_rules(layers.rules, (h, w), 3 * w / ((rect[2] - rect[0]) / 72 * 200))
+def _with_image(img: np.ndarray, rect, page: pymupdf.Page) -> pymupdf.Document:
+    """Документ із такою самою сторінкою, але з іншим зображенням на місці скана."""
     single = pymupdf.open()
     copy = single.new_page(width=page.mediabox.width, height=page.mediabox.height)
     x0, y0, x1, y1 = rect
     ox, oy, top = page.mediabox.x0, page.mediabox.y0, page.mediabox.height
-    png = cv2.imencode(".png", zone.astype(np.uint8) * 255)[1].tobytes()
+    png = cv2.imencode(".png", img if img.ndim == 2 else img[..., ::-1], [cv2.IMWRITE_PNG_COMPRESSION, 1])[1].tobytes()
     copy.insert_image(pymupdf.Rect(x0 - ox, top - (y1 - oy), x1 - ox, top - (y0 - oy)), stream=png, keep_proportion=False)
     if page.cropbox != page.mediabox:
         copy.set_cropbox(page.cropbox)
     copy.set_rotation(page.rotation)
-    return render(copy, 200)[..., 0] > 60
+    return single
+
+
+def _rule_zone(layers, rect, page: pymupdf.Page) -> np.ndarray:
+    """Маска перемальованих ліній у тому вигляді, у якому сторінку рендерить перегляд на 200 dpi."""
+    h, w = layers.text.shape
+    zone = draw_rules(layers.rules, (h, w), 3 * w / ((rect[2] - rect[0]) / 72 * 200))
+    return render(_with_image(zone.astype(np.uint8) * 255, rect, page)[0], 200)[..., 0] > 60
 
 
 def _one_page_pdf(doc: pymupdf.Document, index: int, encoded: EncodedPage, rect) -> bytes:
@@ -228,17 +236,26 @@ def process_page(path: str, mtime: float, index: int, job: Job) -> PageResult:
     if isinstance(scan, str):
         return PageResult(index, note=scan)
     rgb, dpi, rect, stored = scan
+    # Посилання, поля й підписи прив'язані до місця на сторінці й разом зі сканом не повернуться.
+    fixed = page.first_annot or page.first_widget or page.first_link
+    angle = deskew.find_angle(rgb, dpi) if job.deskew and not fixed else 0.0
+    original, straight = page, None
+    if angle:
+        rgb = deskew.straighten(rgb, dpi, angle)
+        # Порівнюємо з вирівняним оригіналом, інакше кожна літера здавалася б зниклою.
+        straight = _with_image(rgb, rect, page)      # сторінка живе, поки живе її документ
+        original = straight[0]
     layers = split(rgb, dpi, job.params)
     encoded = encode_layers(layers, job.params, job.jbig2)
     if encoded.size >= stored:
         return PageResult(index, note="після стискання не стала меншою")
     with pymupdf.open(stream=_one_page_pdf(doc, index, encoded, rect)) as new:
-        ssim = structural_similarity(cv2.cvtColor(render(page, SSIM_DPI), cv2.COLOR_RGB2GRAY),
+        ssim = structural_similarity(cv2.cvtColor(render(original, SSIM_DPI), cv2.COLOR_RGB2GRAY),
                                      cv2.cvtColor(render(new[0], SSIM_DPI), cv2.COLOR_RGB2GRAY))
-        lost, added = count_changes(render(page, 200), render(new[0], 200), 200,
+        lost, added = count_changes(render(original, 200), render(new[0], 200), 200,
                                     _rule_zone(layers, rect, page))
     text = ocr_mod.text_layer(rgb, dpi, job.ocr, job.ocr_lang, rotation) if job.ocr else None
-    return PageResult(index, encoded, rect, text, float(ssim), lost, added)
+    return PageResult(index, encoded, rect, text, float(ssim), lost, added, angle)
 
 
 def verify(source: Path, result: Path) -> None:
@@ -262,6 +279,13 @@ def ranges(pages: list[int]) -> str:
         else:
             out.append([p, p])
     return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in out)
+
+
+def straightened_text(result: FileResult) -> str:
+    """Рядок для людини: які сторінки вирівняно й на скільки."""
+    angles = result.straightened
+    return _("вирівняно сторінки {pages} (найбільший нахил {angle:.1f}°)").format(
+        pages=ranges(list(angles)), angle=max(map(abs, angles.values())))
 
 
 def compress(source: Path, output: Path, job: Job, pool: Executor | None = None,
@@ -341,4 +365,5 @@ def compress(source: Path, output: Path, job: Job, pool: Executor | None = None,
     if worst and not kept:
         res.worst_ssim, res.worst_page = worst.ssim, worst.index + 1
         res.low_ssim_pages = sum(r.ssim < SSIM_WARN for r in done)
+        res.straightened = {r.index + 1: r.angle for r in done if r.angle}
     return res

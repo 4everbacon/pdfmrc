@@ -45,6 +45,9 @@ Each build updates itself to the same build.
 Add files or a folder — with the buttons, by dropping them on the window, or with Ctrl+V after copying them in Explorer — and click **Compress**.
 
 - The result is saved next to the original with `_mrc` added to the name, or into a folder you choose.
+- **Straighten pages that were scanned crooked** (on by default) turns pages tilted by 0.3–10°. The angle comes from
+  text rows and table lines, the page size stays the same, and straight pages are not touched. The file details say
+  which pages were straightened.
 - Click a row to see details and warnings; double-click opens the compressed file.
 - **⚙** (top right) holds the language, the version, the update check and links to this page.
   pdfmrc checks for a new version once a day and shows a link next to ⚙. Click it, then **Update**: pdfmrc
@@ -129,6 +132,7 @@ Existing results are not overwritten without `--overwrite`.
 | `--ocr` | invisible text layer (search and copy text) |
 | `--ocr-engine` | `auto`, `windows`, `rapid` or `tesseract`; default as chosen in ⚙ |
 | `--ocr-lang` | Tesseract languages, default `ukr+eng` |
+| `--deskew` | straighten pages that were scanned crooked |
 | `--report` | HTML comparison next to the result (it contains page images) |
 | `--lang` | `uk` or `en`; default: the system language |
 | `--jobs` | number of processes, default: number of cores, fewer if free memory is short (about 0.8 GB each) |
@@ -163,6 +167,8 @@ SSIM does not notice a lost comma or a crossed-out number, so the second check m
 - Photos on a page get worse: the method is made for text, tables, stamps and signatures.
 - Gray text becomes black, faint specks can become more visible.
 - Digits that were already faded on the scan are not restored.
+- Straightening turns the page as a whole. If the sheet was fed unevenly and the rows are curved, they stay curved.
+  Pages that are left unchanged and pages with annotations, links or form fields are not straightened.
 
 ## Building from source
 

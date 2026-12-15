@@ -13,7 +13,7 @@ from tqdm import tqdm
 from . import __version__, i18n, ocr
 from .i18n import _
 from .pdfbuild import find_jbig2
-from .pipeline import SSIM_WARN, FileResult, Job, PdfMrcError, compress, default_jobs, init_worker
+from .pipeline import SSIM_WARN, FileResult, Job, PdfMrcError, compress, default_jobs, init_worker, straightened_text
 from .presets import PresetError, load_presets, make_params
 from .report import write_report
 
@@ -44,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--ocr-engine", choices=ocr.ENGINES, default=None,
                    help=_("засіб розпізнавання; типово той, що вибрано в налаштуваннях програми, або auto"))
     g.add_argument("--ocr-lang", default="ukr+eng", help=_("мови Tesseract (типово ukr+eng)"))
+    g.add_argument("--deskew", action="store_true", help=_("вирівняти сторінки, відскановані криво"))
     g.add_argument("--report", action="store_true", help=_("HTML-порівняння 3 випадкових сторінок"))
     g.add_argument("--jobs", type=int, default=None, help=_("кількість процесів"))
     g.add_argument("--lang", choices=list(i18n.LANGUAGES), help=_("мова повідомлень і звіту (типово мова системи)"))
@@ -63,6 +64,8 @@ def _summary(r: FileResult) -> None:
     print(_("{name}: {before} → {after} ({percent}), {pages} с., {seconds:.1f} с").format(
         name=r.source.name, before=format_size(r.size_before), after=format_size(r.size_after),
         percent=format_percent(r.size_before, r.size_after), pages=r.pages, seconds=r.seconds))
+    if r.straightened:
+        print("  " + straightened_text(r))
     if r.worst_page:
         print("  " + _("найнижчий SSIM: {ssim:.4f} (сторінка {page})").format(ssim=r.worst_ssim, page=r.worst_page))
         if r.worst_ssim < SSIM_WARN:
@@ -151,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     jobs = max(1, min(args.jobs, 61)) if args.jobs else default_jobs()  # 61: межа Windows
     pool = ProcessPoolExecutor(jobs, initializer=init_worker) if jobs > 1 else None
     try:
-        done, failed = _run(targets, args, Job(params, jbig2, engine, args.ocr_lang), pool)
+        done, failed = _run(targets, args, Job(params, jbig2, engine, args.ocr_lang, args.deskew), pool)
     except KeyboardInterrupt:
         print(_("Перервано."), file=sys.stderr)
         return 130
