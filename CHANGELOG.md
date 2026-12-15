@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-15
 
 ### Added
 - Plugins: a `*_plugin.py` file in `~/.pdfmrc/plugins` (or in a folder listed under `"plugin_dirs"` in
