@@ -2,10 +2,10 @@
 import ctypes
 import sys
 import time
-import tkinter as tk
 from types import SimpleNamespace
 
 import pytest
+from conftest import new_root
 
 from pdfmrc import clipboard, filedrop, gui, result_dialog
 
@@ -14,7 +14,7 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="лише Window
 
 @pytest.fixture(scope="module")
 def app():
-    root = tk.Tk()
+    root = new_root()
     root.withdraw()
     gui.App.update_checked = True       # без звернення до GitHub
     yield gui.App(root, [])

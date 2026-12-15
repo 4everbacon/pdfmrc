@@ -1,12 +1,14 @@
 """Стискання скану у фоні, поки його переглядають."""
+import os
 import sys
+import threading
 import time
-import tkinter as tk
 from dataclasses import replace
 
 import numpy as np
 import pymupdf
 import pytest
+from conftest import new_root
 from PIL import Image, ImageDraw, ImageFont
 
 from pdfmrc import ahead as ahead_mod
@@ -99,7 +101,7 @@ def test_window_starts_before_review_ends(scan, monkeypatch, broken):
     monkeypatch.setattr(gui.App, "update_checked", True)
     monkeypatch.setattr(result_dialog, "enabled", lambda: False)
     monkeypatch.setattr(ocr, "layer_enabled", lambda: False)
-    root = tk.Tk()
+    root = new_root()
     root.withdraw()
     app = gui.App(root, [])
 
@@ -130,8 +132,25 @@ def test_window_starts_before_review_ends(scan, monkeypatch, broken):
         root.destroy()
 
 
-def test_closing_the_program_cleans_up(scan, monkeypatch):
+def test_closing_the_program_cleans_up(scan):
+    """Копію скану прибирає потік, якого програма дочекається, навіть коли close() викликав daemon-потік."""
     work = Ahead(scan, job())
-    work.close()
-    work.close()
+    before = set(threading.enumerate())
+    closer = threading.Thread(target=lambda: (work.close(), work.close()), daemon=True)
+    closer.start()
+    closer.join()
+    cleaners = [t for t in threading.enumerate() if t not in before and "_clean" in t.name]
+    assert all(not t.daemon for t in cleaners) and (cleaners or not work.folder.exists())
     assert wait_gone(work.folder)
+
+
+def test_copies_left_by_a_crash_are_removed(tmp_path, monkeypatch):
+    monkeypatch.setattr(ahead_mod.tempfile, "gettempdir", lambda: str(tmp_path))
+    old, new, other = (tmp_path / n for n in (ahead_mod.PREFIX + "a", ahead_mod.PREFIX + "b", "pdfmrc_x"))
+    for d in (old, new, other):
+        d.mkdir()
+        (d / "scan.pdf").write_bytes(b"%PDF")
+    for d in (old, other):
+        os.utime(d, (0, 0))
+    ahead_mod.remove_stale()
+    assert not old.exists() and new.exists() and other.exists()

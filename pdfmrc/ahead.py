@@ -10,6 +10,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 import threading
+import time
 from concurrent.futures import Future, ProcessPoolExecutor
 from pathlib import Path
 
@@ -18,6 +19,19 @@ import pymupdf
 from .pipeline import Job, default_jobs, init_worker, process_page
 
 Plan = list[tuple[int, int]]        # для кожної сторінки файлу: її номер у скані й доданий поворот
+
+
+PREFIX = "pdfmrc_ahead_"
+
+
+def remove_stale(hours: float = 24) -> None:
+    """Прибирає копії сканів, що лишилися після аварійного завершення програми."""
+    for folder in Path(tempfile.gettempdir()).glob(PREFIX + "*"):
+        try:
+            if time.time() - folder.stat().st_mtime > hours * 3600:
+                shutil.rmtree(folder, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def _signature(path: Path) -> tuple[int, int]:
@@ -35,7 +49,8 @@ class Ahead:
         self.seen: tuple[int, int] | None = None
         self.started = threading.Event()
         self.closed = False
-        self.folder = Path(tempfile.mkdtemp(prefix="pdfmrc_"))
+        remove_stale()
+        self.folder = Path(tempfile.mkdtemp(prefix=PREFIX))
         try:
             self.copy = Path(shutil.copy2(path, self.folder / "scan.pdf"))
             with pymupdf.open(self.copy) as doc:
@@ -85,7 +100,8 @@ class Ahead:
         if self.closed:
             return
         self.closed = True
-        threading.Thread(target=self._clean).start()        # не daemon: копію треба прибрати й при закритті програми
+        # daemon=False явно: потік, який нас викликав, сам daemon, а копію треба прибрати й при закритті програми.
+        threading.Thread(target=self._clean, daemon=False).start()
 
     def _clean(self) -> None:
         self.started.wait()

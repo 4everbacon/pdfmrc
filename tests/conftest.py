@@ -21,3 +21,16 @@ def ukrainian(monkeypatch):
     yield
     i18n.set_language("uk")
     i18n.SETTINGS.unlink(missing_ok=True)
+
+
+def new_root():
+    """tk.Tk() із повтором: коли вікон багато поспіль, Tcl зрідка «не знаходить» власні файли."""
+    import time
+    import tkinter as tk
+    for attempt in range(5):
+        try:
+            return tk.Tk()
+        except tk.TclError:
+            if attempt == 4:
+                raise
+            time.sleep(0.5)
