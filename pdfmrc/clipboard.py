@@ -11,6 +11,8 @@ import sys
 import time
 from pathlib import Path
 
+from .filedrop import query_files
+
 CF_HDROP = 15
 GMEM_MOVEABLE = 0x0002
 DROPEFFECT_COPY = 1
@@ -76,21 +78,13 @@ def copy_files(paths: list[Path], owner: int | None = None) -> None:
 
 
 def copied_files() -> list[Path]:
-    """Які файли зараз у буфері (для перевірки)."""
+    """Файли, скопійовані в Провіднику (Ctrl+C); порожньо, якщо в буфері щось інше."""
+    if sys.platform != "win32":
+        return []
     user32, kernel32 = _api()
-    shell32 = ctypes.WinDLL("shell32")
-    shell32.DragQueryFileW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_uint]
     _open(user32)
     try:
         handle = user32.GetClipboardData(CF_HDROP)
-        if not handle:
-            return []
-        count = shell32.DragQueryFileW(handle, 0xFFFFFFFF, None, 0)
-        found = []
-        for n in range(count):
-            buf = ctypes.create_unicode_buffer(32768)
-            shell32.DragQueryFileW(handle, n, buf, len(buf))
-            found.append(Path(buf.value))
-        return found
+        return query_files(ctypes.WinDLL("shell32"), handle) if handle else []
     finally:
         user32.CloseClipboard()

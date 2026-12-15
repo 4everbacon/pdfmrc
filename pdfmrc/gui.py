@@ -12,7 +12,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import clipboard, i18n, ocr, result_dialog, selfupdate, update_dialog, updates
+from . import clipboard, filedrop, i18n, ocr, result_dialog, selfupdate, update_dialog, updates
 from .cli import format_percent, format_size
 from .i18n import _
 from .pipeline import SSIM_WARN, FileResult, Job, compress, default_jobs, init_worker
@@ -27,6 +27,9 @@ HINTS = {
     "small": "найменший файл, літери трохи зубчасті",
     "quality": "найбільший файл, 400 dpi",
 }
+
+
+KEY_V = 86          # код клавіші: з українською розкладкою <Control-v> не спрацьовує, бо літера інша
 
 
 class Cancelled(Exception):
@@ -155,6 +158,11 @@ class App:
         self.run_btn.grid(row=0, column=3)
 
         self.add(paths)
+        root.bind("<Control-KeyPress>", self.on_ctrl_key)
+        if not hasattr(root, "dropped_files"):         # вікно те саме й після зміни мови
+            root.dropped_files = queue.Queue()
+            root.update_idletasks()
+            filedrop.accept(result_dialog.owner_of(root), root.dropped_files.put)
         if App.update:
             self.show_update(App.update)
         elif not App.update_checked and updates.due():
@@ -214,7 +222,35 @@ class App:
                                  values=(format_size(f.stat().st_size), "", _("очікує")))
         if not self.details:
             self.say(_("Оберіть файли й натисніть «Стиснути». Оригінали не змінюються.")
-                     if self.tree.get_children() else _("Додайте PDF-файли або папку зі сканами."))
+                     if self.tree.get_children() else _("Перетягніть сюди PDF-файли або папку, вставте їх через Ctrl+V чи натисніть «Додати файли…»."))
+
+    def on_ctrl_key(self, event) -> str | None:
+        if event.keycode != KEY_V:
+            return None
+        self.paste()
+        return "break"
+
+    def paste(self) -> None:
+        """Ctrl+V: файли чи папки, скопійовані в Провіднику."""
+        try:
+            self.receive(clipboard.copied_files())
+        except OSError as e:
+            messagebox.showerror(_("Помилка"), _("Не вдалося вставити: {e}").format(e=e))
+
+    def receive(self, paths: list[Path]) -> None:
+        """Файли, які перетягнули у вікно або вставили з буфера."""
+        if self.worker:
+            self.say(_("Триває стискання. Додайте файли, коли воно завершиться."))
+            return
+        files = collect(paths)
+        if not files:
+            self.say(_("Тут немає PDF-файлів. Скопіюйте файл у Провіднику (Ctrl+C) або перетягніть його сюди."))
+            return
+        self.add(files)
+        items = [str(f) for f in files if self.tree.exists(str(f))]
+        if items:
+            self.tree.see(items[-1])
+        self.say(_("Додано файлів: {n}. Натисніть «Стиснути».").format(n=len(items)))
 
     def change_language(self, code: str) -> bool:
         if code == i18n.current():
@@ -388,6 +424,8 @@ class App:
     def poll(self) -> None:
         if getattr(self, "closed", False):
             return
+        while not self.root.dropped_files.empty():
+            self.receive(self.root.dropped_files.get_nowait())
         while True:
             try:
                 kind, *data = self.events.get_nowait()

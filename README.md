@@ -42,7 +42,7 @@ Each build updates itself to the same build.
 
 ## Compressing files
 
-Add files or a folder (or drag them onto `pdfmrc-gui.exe`) and click **Compress**.
+Add files or a folder — with the buttons, by dropping them on the window, or with Ctrl+V after copying them in Explorer — and click **Compress**.
 
 - The result is saved next to the original with `_mrc` added to the name, or into a folder you choose.
 - Click a row to see details and warnings; double-click opens the compressed file.
