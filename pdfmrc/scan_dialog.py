@@ -10,6 +10,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
+from .ahead import Ahead
 from .devices import DeviceEditor, FindDialog
 from .i18n import _
 from .preview import PreviewDialog
@@ -57,10 +58,11 @@ class Choice:
 
 class ScanDialog:
     def __init__(self, parent: tk.Tk, on_done: Callable[[Path, bool, list | None], None],
-                 on_review: Callable[[Path], None] = lambda path: None):
-        """on_done(файл, чи стискати, план перегляду); on_review(файл) — скан отримано, зараз його
-        переглянуть, а потім стиснуть."""
-        self.on_done, self.on_review = on_done, on_review
+                 start_ahead: Callable[[], Ahead | None] = lambda: None, drop_ahead: Callable[[], None] = lambda: None):
+        """on_done(файл, чи стискати, план перегляду). start_ahead дає, чим стискати сторінки під час сканування
+        (None — потім, разом), drop_ahead відмовляється від зробленого."""
+        self.on_done, self.start_ahead, self.drop_ahead = on_done, start_ahead, drop_ahead
+        self.ahead: Ahead | None = None
         self.events: queue.Queue = queue.Queue()
         self.stop = threading.Event()
         self.caps: ScannerCaps | None = None
@@ -399,11 +401,13 @@ class ScanDialog:
         self.lock(True)
         self.run_btn.configure(text=_("Зупинити"), state="normal")
         self.say(_("Запускаю сканування…"))
+        ahead = self.ahead = self.start_ahead() if self.squeeze.get() else None
 
         def work():
             try:
                 result = self.scanner.scan(settings, self.caps, output,
-                                           lambda n: self.events.put(("page", n)), self.stop)
+                                           lambda n: self.events.put(("page", n)), self.stop,
+                                           ahead.add if ahead else None)
                 self.events.put(("done", result))
             except ScanError as e:
                 self.events.put(("failed", str(e)))
@@ -440,6 +444,7 @@ class ScanDialog:
             elif kind == "page":
                 self.say(_("Отримано сторінок: {n}").format(n=data[0]))
             elif kind == "failed":
+                self.give_up_ahead()
                 self.lock(False)
                 self.run_btn.configure(text=_("Сканувати"), state="normal")
                 self.say(data[0][0].upper() + data[0][1:])
@@ -455,9 +460,12 @@ class ScanDialog:
         self.lock(False)
         self.run_btn.configure(text=_("Сканувати"), state="normal")
         squeeze, on_done = self.squeeze.get() and not result.warning, self.on_done
+        if not squeeze:
+            self.give_up_ahead()
+        elif self.ahead:
+            self.ahead.scanned(result.path, result.pages)
+            self.ahead = None               # далі ним розпоряджається головне вікно
         if self.preview.get():
-            if squeeze:
-                self.on_review(result.path)
             PreviewDialog(self.win.master, result.path, lambda path, plan: on_done(path, squeeze, plan))
         else:
             on_done(result.path, squeeze, None)
@@ -467,6 +475,11 @@ class ScanDialog:
         self.win.destroy()
         return True
 
+    def give_up_ahead(self) -> None:
+        if self.ahead:
+            self.ahead = None
+            self.drop_ahead()
+
     def close(self) -> None:
         if self.busy and str(self.run_btn["state"]) != "disabled":
             if not messagebox.askyesno(_("Триває сканування"), _("Зупинити сканування?"), parent=self.win):
@@ -474,4 +487,5 @@ class ScanDialog:
             self.stop.set()
             self.say(_("Зупиняю…"))
             return
+        self.give_up_ahead()
         self.win.destroy()

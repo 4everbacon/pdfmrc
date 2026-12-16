@@ -83,7 +83,7 @@ class App:
         self.stop = threading.Event()
         self.finished: list[Path] = []          # що стиснуто за останній запуск, для вікна «Готово»
         self.worker: threading.Thread | None = None
-        self.ahead: Ahead | None = None         # скан, який стискається, поки його переглядають
+        self.ahead: Ahead | None = None         # скан, який стискається, поки його сканують і переглядають
         self.details: dict[str, str] = {}
         self.outputs: dict[str, Path] = {}
         self.folder: Path | None = None
@@ -300,20 +300,21 @@ class App:
         if self.scan_dialog and self.scan_dialog.win.winfo_exists():
             self.scan_dialog.win.lift()
         else:
-            self.scan_dialog = ScanDialog(self.root, self.scanned, self.start_ahead)
+            self.scan_dialog = ScanDialog(self.root, self.scanned, self.start_ahead, self.drop_ahead)
 
-    def start_ahead(self, path: Path) -> None:
-        """Скан отримано: стискаємо його у фоні, поки людина переглядає сторінки."""
+    def start_ahead(self) -> Ahead | None:
+        """Сканування починається: сторінки стискатимуться у фоні, щойно надходитимуть."""
         if self.worker or self.ahead:
-            return                          # ядра й пам'ять зайняті; цей файл стиснеться після перегляду
+            return None                     # ядра й пам'ять зайняті; цей файл стиснеться після перегляду
         try:
             try:
                 engine = ocr.resolve(ocr.chosen_engine()) if ocr.layer_enabled() else None
             except ocr.OcrUnavailable:
                 engine = None               # про це запитаємо перед самим стисканням
-            self.ahead = Ahead(path, self.make_job(engine))
+            self.ahead = Ahead(self.make_job(engine))
         except Exception:       # noqa: BLE001 — виграш у часі не вартий помилки: стиснемо після перегляду
             self.ahead = None
+        return self.ahead
 
     def drop_ahead(self) -> None:
         if self.ahead:

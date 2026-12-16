@@ -1,4 +1,4 @@
-"""Стискання скану у фоні, поки його переглядають."""
+"""Стискання скану у фоні, поки він сканується і поки його переглядають."""
 import os
 import sys
 import threading
@@ -12,10 +12,13 @@ from conftest import new_root
 from PIL import Image, ImageDraw, ImageFont
 
 from pdfmrc import ahead as ahead_mod
-from pdfmrc import gui, ocr, preview, result_dialog
+from pdfmrc import gui, ocr, preview, result_dialog, scan_dialog
 from pdfmrc.ahead import Ahead
 from pdfmrc.pipeline import Job, compress, render
 from pdfmrc.presets import load_presets, make_params
+from pdfmrc.scan_dialog import ScanDialog
+from pdfmrc.scanner import Config, Device, ScanSettings, _single
+from test_scanner import FakeMfp
 
 
 def job():
@@ -40,6 +43,17 @@ def scan(tmp_path):
     return path
 
 
+def fed(path, how, scanned=True):
+    """Сторінки надійшли зі сканера одна за одною."""
+    work = Ahead(how)
+    with pymupdf.open(path) as doc:
+        for i in range(len(doc)):
+            work.add(_single(doc, i))
+        if scanned:
+            work.scanned(path, len(doc))
+    return work
+
+
 def wait_gone(folder):
     end = time.time() + 30
     while folder.exists() and time.time() < end:
@@ -48,16 +62,15 @@ def wait_gone(folder):
 
 
 def test_reviewed_scan_is_the_same_as_compressed_afterwards(scan, tmp_path):
-    work = Ahead(scan, job())
+    work = fed(scan, job())
     try:
         assert not work.fits(work.path, job())          # перегляд ще триває
-        work.started.wait()
-        work.futures[0].result()                        # робочі процеси вже тримають файл відкритим
+        work.futures[0].result()
         pages = preview.Pages(4, [0] * 4)
         pages.rotate([2], 90)
         pages.delete([1])
         pages.order = [3, 0, 2]
-        preview.save_pages(scan, pages)                 # а перезаписати скан однаково можна
+        preview.save_pages(scan, pages)
         work.reviewed([(i, pages.turn[i]) for i in pages.order])
         assert work.fits(work.path, job())
         assert not work.fits(work.path, replace(job(), deskew=True))
@@ -76,7 +89,7 @@ def test_reviewed_scan_is_the_same_as_compressed_afterwards(scan, tmp_path):
 
 
 def test_turned_pages_are_recognized_again(scan):
-    work = Ahead(scan, replace(job(), ocr="windows"))
+    work = fed(scan, replace(job(), ocr="windows"))
     work.reviewed([(0, 0), (1, 180), (2, 0)])
     try:
         assert sorted(work.ready()) == [0, 2]
@@ -85,7 +98,7 @@ def test_turned_pages_are_recognized_again(scan):
 
 
 def test_changed_file_is_not_taken_from_the_background(scan):
-    work = Ahead(scan, job())
+    work = fed(scan, job())
     try:
         work.reviewed(None)
         assert work.fits(work.path, job())
@@ -95,46 +108,134 @@ def test_changed_file_is_not_taken_from_the_background(scan):
         work.close()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="лише Windows")
-@pytest.mark.parametrize("broken", [False, True])
-def test_window_starts_before_review_ends(scan, monkeypatch, broken):
+def test_lost_page_means_no_shortcut(scan):
+    """Не всі сторінки дійшли до фонової роботи: файл стискається звичайним шляхом."""
+    work = fed(scan, job())
+    try:
+        work.scanned(scan, 5)
+        work.reviewed(None)
+        assert work.ready() == {}
+        work.scanned(scan, 4)
+        work.reviewed(None)
+        work.pool.submit = None         # зламався: сканування від цього не страждає
+        work.add(b"%PDF")
+        assert work.failed and work.ready() == {}
+    finally:
+        work.close()
+
+
+@pytest.fixture
+def station(scan, tmp_path, monkeypatch):
+    """Головне вікно, вікно сканування й апарат, що віддає сторінки скану."""
     monkeypatch.setattr(gui.App, "update_checked", True)
     monkeypatch.setattr(result_dialog, "enabled", lambda: False)
     monkeypatch.setattr(ocr, "layer_enabled", lambda: False)
+    previews = []
+    real = preview.PreviewDialog
+    monkeypatch.setattr(scan_dialog, "PreviewDialog", lambda *a: previews.append(real(*a)))
+    monkeypatch.setattr(scan_dialog, "save_config", lambda *a: None)
     root = new_root()
     root.withdraw()
-    app = gui.App(root, [])
+    servers = []
 
-    def until(done):
-        end = time.time() + 90
+    def until(done, seconds=90):
+        end = time.time() + seconds
         while not done() and time.time() < end:
             root.update()
             time.sleep(0.02)
         assert done()
-    try:
-        app.start_ahead(scan)
-        work = app.ahead
-        dialog = preview.PreviewDialog(root, scan, lambda path, plan: app.scanned(path, True, plan))
-        until(lambda: work.started.is_set() and all(f.done() for f in work.futures))
-        assert not app.worker and not app.tree.get_children()       # людина ще переглядає
-        if broken:
-            monkeypatch.setattr(ahead_mod.Ahead, "ready", lambda self: 1 / 0)
-        dialog.select([1])
-        dialog.delete()
-        dialog.save()
-        assert app.ahead is None
-        until(lambda: app.worker is None)
-        (output,) = app.outputs.values()
-        with pymupdf.open(output) as doc:
-            assert len(doc) == 3
-        assert wait_gone(work.folder)
-    finally:
-        root.destroy()
+
+    def start(review=True, squeeze=True, **kwargs):
+        images = [(tmp_path / f"{n}.jpg").read_bytes() for n in range(4)]
+        servers.append(FakeMfp(**{"sheets": 4, "images": images, **kwargs}))
+        host = servers[-1].address
+        config = Config([Device(host=host)], host, {host: ScanSettings(dpi=150)},
+                        {"folder": str(tmp_path), "preview": review, "squeeze": squeeze})
+        monkeypatch.setattr(scan_dialog, "load_config", lambda: config)
+        app = gui.App(root, [])
+        app.open_scan()
+        dialog = app.scan_dialog
+        until(lambda: str(dialog.run_btn["state"]) == "normal")
+        dialog.run_or_stop()
+        return app, dialog, previews, until, servers[-1]
+
+    yield start
+    root.destroy()
+    for s in servers:
+        s.shutdown()
+        s.server_close()
+
+
+windows = pytest.mark.skipif(sys.platform != "win32", reason="лише Windows")
+
+
+@windows
+@pytest.mark.parametrize("broken", [False, True])
+def test_pages_are_compressed_while_scanning_and_reviewing(station, monkeypatch, broken):
+    app, dialog, previews, until, _server = station()
+    work = app.ahead
+    assert work and work.path is None                               # сканер ще працює, а стискання вже є
+    until(lambda: previews)
+    assert len(work.futures) == 4 and work.path
+    until(lambda: all(f.done() for f in work.futures))
+    assert not app.worker and not app.tree.get_children()           # людина ще переглядає
+    fresh = []
+    if broken:
+        monkeypatch.setattr(ahead_mod.Ahead, "ready", lambda self: 1 / 0)
+    else:
+        monkeypatch.setattr(gui, "ProcessPoolExecutor", lambda *a, **k: fresh.append(1) or NoPool())
+    previews[0].select([1])
+    previews[0].delete()
+    previews[0].save()
+    assert app.ahead is None
+    until(lambda: app.worker is None)
+    (output,) = app.outputs.values()
+    with pymupdf.open(output) as doc:
+        assert len(doc) == 3
+    assert wait_gone(work.folder)
+
+
+class NoPool:
+    """Другий раз обробляти сторінки не можна."""
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+@windows
+def test_without_review(station):
+    app, dialog, previews, until, _server = station(review=False)
+    work = app.ahead
+    until(lambda: app.outputs)
+    until(lambda: app.worker is None)
+    assert not previews and app.ahead is None and wait_gone(work.folder)
+
+
+@windows
+@pytest.mark.parametrize("kwargs", [{"fail_at": 2}, {"fail_at": 0}, {"post": 503}])
+def test_failed_scan_drops_the_work(station, kwargs):
+    """Неповний скан не стискається сам, а копії його сторінок прибираються."""
+    app, dialog, previews, until, _server = station(**kwargs)
+    work = app.ahead
+    until(lambda: not dialog.busy)
+    assert app.ahead is None and dialog.ahead is None and not app.worker
+    assert wait_gone(work.folder)
+    assert dialog.win.winfo_exists()
+
+
+@windows
+def test_nothing_in_background_when_not_asked(station):
+    app, dialog, previews, until, _server = station(squeeze=False)
+    assert app.ahead is None
+    until(lambda: previews)
+    assert app.ahead is None
 
 
 def test_closing_the_program_cleans_up(scan):
     """Копію скану прибирає потік, якого програма дочекається, навіть коли close() викликав daemon-потік."""
-    work = Ahead(scan, job())
+    work = fed(scan, job(), scanned=False)
     before = set(threading.enumerate())
     closer = threading.Thread(target=lambda: (work.close(), work.close()), daemon=True)
     closer.start()

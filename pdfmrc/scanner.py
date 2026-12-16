@@ -365,8 +365,11 @@ class Scanner:
             raise ScanError(_("зв'язок зі сканером перервано: {e}").format(e=getattr(e, "reason", e))) from e
 
     def scan(self, s: ScanSettings, caps: ScannerCaps, output: Path,
-             progress: Callable[[int], None] | None = None, stop: threading.Event | None = None) -> ScanResult:
-        """Сканує всі аркуші з лотка (або один зі скла) в один PDF."""
+             progress: Callable[[int], None] | None = None, stop: threading.Event | None = None,
+             on_page: Callable[[bytes], None] | None = None) -> ScanResult:
+        """Сканує всі аркуші з лотка (або один зі скла) в один PDF.
+
+        on_page одразу отримує кожну сторінку окремим PDF, уже повернуту як слід."""
         stop = stop or threading.Event()
         if caps.source(s) is None:
             raise ScanError(_("сканер не підтримує це джерело паперу"))
@@ -394,7 +397,11 @@ class Scanner:
                 if data is None:
                     finished = True
                     break
+                ready = len(pdf)
                 _append(pdf, data, s)
+                if on_page:
+                    for i in range(ready, len(pdf)):
+                        on_page(_single(pdf, i))
                 if progress:
                     progress(len(pdf))
             if finished and s.source == "feeder":
@@ -737,6 +744,12 @@ def _append(pdf: pymupdf.Document, data: bytes, s: ScanSettings) -> None:
             pdf[i].set_rotation((pdf[i].rotation + turn) % 360)
         if s.rotate == AUTO_TURN and upside_down(pdf[i]):
             pdf[i].set_rotation((pdf[i].rotation + 180) % 360)
+
+
+def _single(pdf: pymupdf.Document, index: int) -> bytes:
+    with pymupdf.open() as one:
+        one.insert_pdf(pdf, from_page=index, to_page=index)
+        return one.tobytes()
 
 
 @dataclass

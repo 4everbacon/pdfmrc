@@ -3,8 +3,8 @@
 ## Unreleased
 
 ### Changed
-- A scan starts compressing as soon as it arrives, while you are still reviewing its pages. Reordering, deleting and
-  turning pages does not start it over.
+- Pages are compressed as the scanner delivers them, while the rest of the stack is still being scanned and while you
+  review the pages. Reordering, deleting and turning pages does not start it over.
 - The version in ⚙ and `--version` says `rel` for the released program and `dev` when run from source.
 
 ## 0.5.0 — 2026-12-15
