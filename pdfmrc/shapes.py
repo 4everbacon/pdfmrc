@@ -22,6 +22,7 @@ PALE_STEP = 4        # на скільки бліда клітинка темн�
 SAME_FILL = 30       # клітинки з меншою різницею кольору отримують спільний колір
 REACH_TONE = 10      # слабша барва між заливкою й лінією таблиці це вже папір
 REACH_HUE = 0.45
+MOSTLY = 0.55         # частка клітинки, від якої нерівно надрукована заливка вважається суцільною
 SAME_HUE = 0.25      # ...якщо й відтінок той самий: блідо-зелена й блідо-блакитна різняться саме ним
 
 
@@ -489,6 +490,41 @@ def _stepped(found: list, level: np.ndarray, dpi: float) -> list:
     return done
 
 
+def complete_cells(pale: np.ndarray, rules: list[Rule], dpi: float) -> np.ndarray:
+    """Доповнює бліду заливку до країв клітинки таблиці, якщо її знайдено на більшій частині клітинки.
+
+    Тонер на сірому растрі лягає нерівно, а жирний напис закриває заливку, тож маска виходить щербатою.
+    """
+    if not pale.any() or len(rules) < 4:
+        return pale
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(
+        (~draw_rules(rules, pale.shape, 1.0)).astype(np.uint8), connectivity=4)
+    w, h, area = (stats[:, k] for k in (cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT, cv2.CC_STAT_AREA))
+    # Відкрита з якогось боку ділянка зливається з полями сторінки й на прямокутник не схожа.
+    closed = (np.minimum(w, h) >= dpi * 0.06) & (area >= 0.85 * w * h)
+    closed &= (stats[:, 0] > 0) & (stats[:, 1] > 0) & (stats[:, 0] + w < pale.shape[1]) & (stats[:, 1] + h < pale.shape[0])
+    closed[0] = False
+    whole = closed & (np.bincount(labels[pale], minlength=n) >= MOSTLY * area)
+    return pale | whole[labels]
+
+
+def recolor(cells: list[Cell], rgb: np.ndarray, skip: np.ndarray, dpi: float) -> list[Cell]:
+    """Ті самі клітинки з кольором, узятим з іншого (вирівняного за папером) зображення."""
+    soft = cv2.GaussianBlur(rgb, (0, 0), dpi * 0.006)
+    halo = cv2.dilate(skip.astype(np.uint8), np.ones((_odd(dpi * 0.025),) * 2, np.uint8)) > 0
+    groups: dict[tuple, list[np.ndarray]] = {}
+    for cell in cells:
+        area = np.zeros(skip.shape, np.uint8)
+        cv2.fillPoly(area, [np.round(cell.corners).astype(np.int32)], 1)
+        area = cv2.erode(area, np.ones((_odd(dpi * 0.03),) * 2, np.uint8)) > 0
+        groups.setdefault(cell.color, []).append(soft[area & ~halo])
+    colors = {}
+    for old, pixels in groups.items():
+        found = np.concatenate(pixels)
+        colors[old] = tuple(int(v) for v in np.round(np.median(found, axis=0))) if len(found) else old
+    return [Cell(c.corners, colors[c.color]) for c in cells]
+
+
 def find_cells(rgb: np.ndarray, fills: np.ndarray, text: np.ndarray, rules: list[Rule],
                dpi: float, min_rules: int = 0, level: np.ndarray | None = None) -> tuple[list[Cell], np.ndarray]:
     """Однотонні прямокутні заливки. Повертає клітинки й маску місць, які вони замінюють.
@@ -500,10 +536,12 @@ def find_cells(rgb: np.ndarray, fills: np.ndarray, text: np.ndarray, rules: list
     if not fills.any():
         return [], covered
     walls = draw_rules(rules, fills.shape, 1.0)
-    # Сусідні заливки різного кольору може розділяти кольорова смуга, а не лінія таблиці.
-    wide = cv2.GaussianBlur(rgb, (0, 0), dpi * 0.008)
-    jump = cv2.morphologyEx(wide, cv2.MORPH_GRADIENT, np.ones((_odd(dpi * 0.01),) * 2, np.uint8)).max(axis=2)
-    walls |= (jump > COLOR_JUMP) & fills
+    if level is None:
+        # Сусідні заливки різного кольору може розділяти кольорова смуга, а не лінія таблиці.
+        # Між блідими такого перепаду не буває: там його дає лише жирний напис, і він розрізав би клітинку.
+        wide = cv2.GaussianBlur(rgb, (0, 0), dpi * 0.008)
+        jump = cv2.morphologyEx(wide, cv2.MORPH_GRADIENT, np.ones((_odd(dpi * 0.01),) * 2, np.uint8)).max(axis=2)
+        walls |= (jump > COLOR_JUMP) & fills
     shape = cv2.morphologyEx((fills & ~walls).astype(np.uint8), cv2.MORPH_OPEN,
                              np.ones((_odd(dpi * 0.05),) * 2, np.uint8))
     n, labels, stats, _ = cv2.connectedComponentsWithStats(shape, connectivity=4)

@@ -7,6 +7,10 @@
   review the pages. Reordering, deleting and turning pages does not start it over.
 - The version in ⚙ and `--version` says `rel` for the released program and `dev` when run from source.
 
+### Fixed
+- Grey table rows printed as an uneven halftone keep their fill under bold text, and the halftone no longer turns into
+  black specks around the letters.
+
 ## 0.5.0 — 2026-12-15
 
 ### Added

@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from .shapes import OVERPRINT, Cell, Rule, draw_rules, drop_inside, erase_rules, find_cells, find_rules
+from .shapes import OVERPRINT, Cell, Rule, complete_cells, draw_rules, drop_inside, erase_rules, \
+    find_cells, find_rules, recolor
 
 NEAR_STAMP_SAT = 10
 FILL_CONTRAST = 110
@@ -16,6 +17,7 @@ WEAK_FILL = 247        # світліша частина заливки, яка 
 WEAK_CHROMA = 14       # ...якщо вона кольорова, а не просто пожовклий папір
 PALE_CONTRAST = 90
 PALE_INK = 190
+PALE_CORE = 130        # літера на блідій заливці має хоч одне таке темне місце, а зерно растру ні
 PALE_MARK = 20         # слабкий штрих на блідій клітинці темніший за неї щонайменше на стільки
 PALE_LEVEL = 5         # на скільки бліда заливка темніша за папір
 LINE_CONTRAST = 18
@@ -133,10 +135,11 @@ def find_pale(gray: np.ndarray, fills: np.ndarray, dpi: float) -> tuple[np.ndarr
     return pale.astype(bool), level.astype(np.float32)
 
 
-def find_marks(rgb: np.ndarray, cells: list, skip: np.ndarray, dpi: float) -> np.ndarray:
+def find_marks(rgb: np.ndarray, cells: list, skip: np.ndarray, dpi: float, level: np.ndarray) -> np.ndarray:
     """Слабкі штрихи (олівець, край печатки) на блідих клітинках, які інакше зникли б під заливкою.
 
     Після легкого розмиття зерно сканера зникає, а суцільний штрих лишається.
+    level: яскравість заливки без літер. Тонер лягає нерівно, тож густіша пляма заливки ще не позначка.
     """
     marks = np.zeros(skip.shape, bool)
     if not cells:
@@ -149,7 +152,11 @@ def find_marks(rgb: np.ndarray, cells: list, skip: np.ndarray, dpi: float) -> np
         x, y, w, h = cv2.boundingRect(area)
         box = np.s_[y:y + h, x:x + w]
         inside = cv2.erode(cv2.copyMakeBorder(area[box], 1, 1, 1, 1, cv2.BORDER_CONSTANT), inset)[1:-1, 1:-1] > 0
-        dark = (np.array(cell.color) - smooth[box]).max(axis=2) > PALE_MARK
+        # Медіана в межах клітинки: ні білий папір поруч, ні сам штрих не зсувають тон заливки.
+        tone = cv2.resize(level[box], None, fx=min(1, 50 / dpi), fy=min(1, 50 / dpi), interpolation=cv2.INTER_AREA)
+        tone = cv2.resize(cv2.medianBlur(np.clip(tone, 0, 255).astype(np.uint8), 15), (w, h), interpolation=cv2.INTER_LINEAR)
+        uneven = np.maximum(int(np.median(tone)) - tone.astype(np.int16), 0)
+        dark = (np.array(cell.color) - smooth[box]).max(axis=2) > PALE_MARK + uneven
         marks[box] |= dark & inside & ~skip[box]
     n, labels, stats, _ = cv2.connectedComponentsWithStats(marks.astype(np.uint8), connectivity=8)
     keep = np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]) >= dpi * 0.04
@@ -191,12 +198,19 @@ def _components(mask: np.ndarray) -> tuple[int, np.ndarray, np.ndarray]:
 
 
 def find_ink(gray: np.ndarray, dpi: float, p: Params, fills: np.ndarray,
-             pale: np.ndarray) -> np.ndarray:
-    """Адаптивна бінаризація: поріг посередині між найтемнішим сусідом і папером."""
+             pale: np.ndarray, level: np.ndarray | None = None,
+             spill: np.ndarray | None = None) -> np.ndarray:
+    """Адаптивна бінаризація: поріг посередині між найтемнішим сусідом і папером.
+
+    level: яскравість самої блідої заливки; літеру на ній порівнюємо з нею, а не з білим папером.
+    spill: місця поруч із блідими клітинками, куди заходить растр друку. Штрихи там лишаються, зникає саме зерно.
+    """
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (_odd(dpi * 0.035),) * 2)
     darkest = cv2.erode(gray, kernel)
     darkest = cv2.GaussianBlur(darkest, (0, 0), dpi * 0.006).astype(np.float32)
-    limit = darkest + (255 - darkest) * (p.threshold / 100)
+    halftone = pale if spill is None else pale | spill
+    paper = 255 if level is None else np.where(halftone, np.maximum(level, darkest), 255)
+    limit = darkest + (paper - darkest) * (p.threshold / 100)
     # Зерно на заливці контрастніше за шум паперу, тому вимога до тексту там суворіша.
     contrast = np.where(fills, FILL_CONTRAST, np.where(pale, max(PALE_CONTRAST, p.min_contrast), p.min_contrast))
     ink = (gray < limit) & (darkest < 255 - contrast)
@@ -207,9 +221,13 @@ def find_ink(gray: np.ndarray, dpi: float, p: Params, fills: np.ndarray,
     mean = cv2.GaussianBlur(gray, (0, 0), dpi * 0.01)
     ink |= (cv2.subtract(mean, gray) >= FAINT_RELIEF) & (gray < FAINT_LEVEL) & ~fills & ~pale
     # Крапку в сумі від цятки шуму відрізняє не площа, а площа разом із темнотою.
-    n, labels, _ = _components(ink)
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
     mass = np.bincount(labels.ravel(), weights=255.0 - gray.ravel(), minlength=n)
     ok = mass >= p.despeckle * (dpi / 200) ** 2
+    # Довгий блідий штрих (олівець, підпис) зерном бути не може.
+    grain = np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]) < dpi * 0.04
+    grain[np.unique(labels[(~halftone & ink) | (ink & (gray < PALE_CORE))])] = False
+    ok &= ~grain
     ok[0] = False
     return ok[labels]
 
@@ -332,17 +350,30 @@ def split(rgb: np.ndarray, dpi: float, p: Params) -> Layers:
     # Бліді заливки шукаємо до вибілювання, бо воно сприймає їх як пожовклий папір.
     raw = scale(rgb)
     candidates, level = find_pale(darkness_image(raw), fills, mdpi)
+    candidates = complete_cells(candidates, rules, mdpi) & ~fills
     pale_cells, pale = find_cells(raw, candidates, gray < 150, rules, mdpi, min_rules=3, level=level)
+    spill = None
     if pale_cells:
+        strong = fills
         big, gray, fills, solid, relative = prepare(pale)
-        pale_cells, _ = find_cells(big, pale & ~fills, gray < 150, rules, mdpi, min_rules=3)
+        # Без вибілювання тон клітинки часто лягає на сам поріг заливки, і вона розпалася б на шматки.
+        # Вона вже визнана цілою, тож заливкою в ній лишається тільки те, що було нею й до того.
+        again = pale & fills & ~strong
+        fills &= ~again
+        solid &= ~again
+        relative[again] = gray[again]
+        pale_cells = recolor(pale_cells, big, (gray < 150) | fills, mdpi)
+        n, labels, _ = _components(candidates)
+        touched = np.bincount(labels[pale], minlength=n) > 0
+        touched[0] = False
+        spill = touched[labels] & ~pale & ~fills
     pale &= ~fills
 
-    ink = find_ink(relative, mdpi, p, fills, pale) | (find_lines(relative, mdpi) & ~fills)
+    ink = find_ink(relative, mdpi, p, fills, pale, level, spill) | (find_lines(relative, mdpi) & ~fills)
     tint = find_tint(big, mdpi) & ~fills & ~pale
     colored = find_colored(big, ink | tint, mdpi, p, fills)
     near_ink = cv2.dilate((ink | (gray < 150)).astype(np.uint8), np.ones((_odd(mdpi * 0.037),) * 2, np.uint8)) > 0
-    colored |= find_marks(big, pale_cells, near_ink, mdpi)
+    colored |= find_marks(big, pale_cells, near_ink, mdpi, level)
     text = (ink & ~colored) | solid
     fills &= ~solid
     on_fill = fills & text
