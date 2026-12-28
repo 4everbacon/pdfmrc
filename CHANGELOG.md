@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+- **Add pages** in the review window scans more pages into the same document, right away with the settings used last
+  time or after choosing other ones.
+- The "Done" window after a scan can start the next one: **Scan another** repeats the settings, **Scan with other
+  settings…** opens them first.
+- Plugins can add checkboxes to ⚙ (`settings()`, see `pdfmrc/plugins.py`).
+
 ### Changed
 - Pages are compressed as the scanner delivers them, while the rest of the stack is still being scanned and while you
   review the pages. Reordering, deleting and turning pages does not start it over.

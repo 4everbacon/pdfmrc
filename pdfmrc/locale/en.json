@@ -411,5 +411,19 @@
  "є лише в повній збірці програми": "only in the full build of the program",
  "є лише в повній збірці програми (архів із «-full» у назві). Читає українську краще, ніж Windows без мовного пакета, і не потребує прав адміністратора.": "only in the full build of the program (the archive with “-full” in its name). Reads Ukrainian better than Windows without the language pack and needs no administrator rights.",
  "Помилка розширення: {e}": "Plugin error: {e}",
- "Розширення не працює: {names}": "Plugin not working: {names}"
+ "Розширення не працює: {names}": "Plugin not working: {names}",
+ "скло": "glass",
+ "автоподавач": "document feeder",
+ "обидві сторони": "both sides",
+ "одна сторона": "one side",
+ "Додати сторінки до скану": "Add pages to the scan",
+ "＋ Додати сторінки": "＋ Add pages",
+ "＋ Додати з іншими параметрами…": "＋ Add with other settings…",
+ "Одразу зі сканера: {how}": "Scans right away: {how}",
+ "Не вдалося додати сторінки: {e}": "Could not add the pages: {e}",
+ "Додано сторінок: {n}. Вони в кінці й виділені: перетягніть їх, куди треба.": "Pages added: {n}. They are at the end and selected: drag them where they belong.",
+ "Триває сканування. Дочекайтеся його кінця або зупиніть його.": "Scanning is in progress. Wait for it to finish or stop it.",
+ "Ще один скан": "Scan another",
+ "Скан з іншими параметрами…": "Scan with other settings…",
+ "Спершу вибрати параметри й назву.": "Choose the settings and the name first."
 }

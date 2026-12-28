@@ -92,6 +92,11 @@ paper size.
   Shift+click and Ctrl+A select several to move, rotate (Ctrl+R / Ctrl+L) or delete at once.
   **Full-screen strip** shows the pages large one under another with the thumbnails beside them;
   double-click a thumbnail to open it there.
+- **Adding a page.** Missed a sheet? **＋ Add pages** in the review window scans right away with the previous settings;
+  *＋ Add with other settings…* lets you choose them first. New pages go to the end and stay selected, ready to be
+  dragged where they belong.
+- **Next scan.** In the "Done" window after a scan, **Scan another** repeats the settings, and *Scan with other
+  settings…* shows them first.
 - **Automatic rotation** turns portrait and landscape pages from one stack upright and turns pages that were
   fed upside down. The text direction is detected by a small neural network from PaddleOCR running on OpenCV.
 - Leave the device sliders at their defaults (**Defaults** button): on a Xerox VersaLink C7020, contrast +1 and

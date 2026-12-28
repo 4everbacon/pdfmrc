@@ -9,7 +9,7 @@ import webbrowser
 from tkinter import ttk
 from typing import Callable
 
-from . import i18n, result_dialog, updates, version_label
+from . import i18n, plugins, result_dialog, updates, version_label
 from .i18n import _
 from .ocr_settings import OcrSettings
 
@@ -49,9 +49,16 @@ class SettingsDialog:
                                         "або зберегти"), variable=self.offer,
                         command=lambda: self.remember(result_dialog.SETTING, self.offer.get())).grid(
             row=1, column=0, columnspan=2, sticky="w", pady=(10, 0))
-        ttk.Separator(general).grid(row=2, column=0, columnspan=2, sticky="ew", pady=12)
+        extra = ttk.Frame(general)
+        extra.grid(row=2, column=0, columnspan=2, sticky="w")
+        self.extra: dict[str, tk.BooleanVar] = {}
+        for key, label, default in plugins.settings():
+            var = self.extra[key] = tk.BooleanVar(value=bool(i18n.app_settings().get(key, default)))
+            ttk.Checkbutton(extra, text=label, variable=var,
+                            command=lambda k=key, v=var: self.remember(k, v.get())).pack(anchor="w", pady=(6, 0))
+        ttk.Separator(general).grid(row=3, column=0, columnspan=2, sticky="ew", pady=12)
         self.ocr = OcrSettings(general)
-        self.ocr.frame.grid(row=3, column=0, columnspan=2, sticky="ew")
+        self.ocr.frame.grid(row=4, column=0, columnspan=2, sticky="ew")
 
         ttk.Separator(box).grid(row=1, column=0, columnspan=2, sticky="ew", pady=12)
         ttk.Label(box, text=_("Версія:")).grid(row=2, column=0, sticky="w")

@@ -7,6 +7,7 @@ import shutil
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+from typing import Callable
 
 from . import clipboard, i18n, plugins
 from .i18n import _
@@ -38,7 +39,10 @@ def owner_of(widget) -> int | None:
 
 
 class ResultDialog:
-    def __init__(self, parent, paths: list[Path], title: str):
+    def __init__(self, parent, paths: list[Path], title: str, scan: Callable[[bool], None] | None = None,
+                 how: str = ""):
+        """scan(чи одразу) починає наступний скан; how — параметри, з якими він піде одразу. Без scan кнопок немає."""
+        self.scan = scan
         self.paths = [Path(p) for p in paths]
         win = self.win = tk.Toplevel(parent)
         win.title(title)
@@ -76,6 +80,18 @@ class ResultDialog:
                 row=row, column=1, sticky="w")
             row += 1
 
+        if scan:
+            ttk.Separator(box).grid(row=row, column=0, columnspan=2, sticky="ew", pady=10)
+            for text, hint, quick in ((_("Ще один скан"), _("Одразу зі сканера: {how}").format(how=how), True),
+                                      (_("Скан з іншими параметрами…"), _("Спершу вибрати параметри й назву."),
+                                       False)):
+                row += 1
+                ttk.Button(box, text=text, command=lambda q=quick: self.scan_again(q)).grid(
+                    row=row, column=0, sticky="ew", padx=(0, 6), pady=2)
+                ttk.Label(box, text=hint, foreground="#555", wraplength=300, justify="left").grid(
+                    row=row, column=1, sticky="w")
+            row += 1
+
         self.status = ttk.Label(box, text="", foreground="#1a7f37", wraplength=460)
         self.status.grid(row=row, column=0, columnspan=2, sticky="w", pady=(10, 0))
         if plugins.errors:
@@ -94,6 +110,10 @@ class ResultDialog:
         win.transient(parent)
         center(win, parent)
         copy.focus_set()
+
+    def scan_again(self, quick: bool) -> None:
+        self.close()
+        self.scan(quick)
 
     def run_plugin(self, action) -> None:
         try:

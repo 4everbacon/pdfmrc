@@ -10,6 +10,10 @@
         '''Кнопки для вікна «Готово»: (напис, пояснення, дія). Дія отримує (paths, вікно) і може
         повернути текст, який вікно покаже під кнопками.'''
 
+    def settings() -> list[tuple[str, str, bool]]:
+        '''Прапорці для вікна ⚙: (ключ у ~/.pdfmrc/app.json, напис, типове значення).
+        Значення розширення читає саме: pdfmrc.i18n.app_settings().get(ключ, типове).'''
+
 Розширення працює з тими самими правами, що й програма, тож кладіть туди лише свій код.
 У зібраній програмі розширенню доступні лише модулі, які в неї вшито.
 """
@@ -61,6 +65,19 @@ def load(force: bool = False) -> list[ModuleType]:
                 sys.modules.pop(name, None)
                 errors.append(f"{path.name}: {path}\n{traceback.format_exc(limit=3)}")
     return _loaded
+
+
+def settings() -> list[tuple[str, str, bool]]:
+    found = []
+    for module in load():
+        hook = getattr(module, "settings", None)
+        if not callable(hook):
+            continue
+        try:
+            found += [(str(key), str(label), bool(default)) for key, label, default in hook() or []]
+        except Exception:
+            errors.append(f"{module.__name__}: {traceback.format_exc(limit=3)}")
+    return found
 
 
 def result_actions(paths: list[Path]) -> list[Action]:

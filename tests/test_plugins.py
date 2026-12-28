@@ -79,3 +79,23 @@ def test_result_dialog_shows_plugin_button(plugin_dir, tmp_path, root):
     button.invoke()
     assert dialog.status.cget("text") == "позначено 1"
     dialog.close()
+
+
+def test_plugin_checkbox_in_settings(plugin_dir, tmp_path, root, monkeypatch):
+    from pdfmrc.settings_dialog import SettingsDialog
+    with open(plugin_dir / "my_plugin.py", "a", encoding="utf-8") as f:
+        f.write("\ndef settings():\n    return [('my_key', 'Мій прапорець', True)]\n")
+    (plugin_dir / "bad_plugin.py").write_text("def settings():\n    return [1]\n", encoding="utf-8")
+    plugins.load(force=True)
+    stored = {}
+    monkeypatch.setattr(i18n, "save_app_setting", stored.__setitem__)
+    dialog = SettingsDialog(root, lambda code: True)
+    try:
+        assert list(dialog.extra) == ["my_key"] and dialog.extra["my_key"].get()
+        box = next(w for w in dialog.win.winfo_children()[0].winfo_children()[0].winfo_children()
+                   if w.winfo_children() and w.winfo_children()[0].winfo_class() == "TCheckbutton")
+        box.winfo_children()[0].invoke()
+        assert stored == {"my_key": False}
+    finally:
+        dialog.close()
+    assert any("bad_plugin" in e for e in plugins.errors)

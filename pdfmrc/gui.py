@@ -19,7 +19,7 @@ from .i18n import _
 from .pipeline import SSIM_WARN, FileResult, Job, PdfMrcError, compress, default_jobs, init_worker, straightened_text
 from .presets import PresetError, load_presets, make_params
 from .report import write_report
-from .scan_dialog import ScanDialog
+from .scan_dialog import Last, ScanDialog
 from .settings_dialog import SettingsDialog, link
 from .update_dialog import UpdateDialog
 
@@ -111,6 +111,9 @@ class App:
         self.update_bar = ttk.Frame(bar)
         self.update_bar.pack(side="right", padx=(0, 10))
         self.scan_dialog: ScanDialog | None = None
+        self.scans: dict[str, Last] = {}        # файли зі сканера в списку: чим і як їх відскановано
+        self.last_scan: Last | None = None      # скан серед стиснутого за останній запуск
+        self.result: result_dialog.ResultDialog | None = None
         self.settings_dialog: SettingsDialog | None = None
         self.update_dialog: UpdateDialog | None = None
 
@@ -215,8 +218,7 @@ class App:
             self.update_dialog = UpdateDialog(self.root, release, self.can_restart, self.restart_for_update)
 
     def can_restart(self) -> bool:
-        if self.worker or self.ahead or (self.scan_dialog and self.scan_dialog.win.winfo_exists()
-                                         and self.scan_dialog.busy):
+        if self.worker or self.ahead or any(d.busy for d in ScanDialog.opened):
             messagebox.showinfo(_("Оновлення pdfmrc"), _("Дочекайтеся кінця стискання чи сканування, тоді "
                                                          "оновіть програму."))
             return False
@@ -269,7 +271,7 @@ class App:
     def change_language(self, code: str) -> bool:
         if code == i18n.current():
             return True
-        if self.worker or self.ahead or (self.scan_dialog and self.scan_dialog.win.winfo_exists()):
+        if self.worker or self.ahead or ScanDialog.opened:
             messagebox.showinfo(_("Мова"), _("Мову можна змінити, коли нічого не стискається й вікно сканування "
                                              "закрите."))
             return False
@@ -282,6 +284,8 @@ class App:
         files = [i for i in self.tree.get_children() if i not in self.outputs]
         folder = self.folder
         self.closed = True
+        if self.result:
+            self.result.close()         # його кнопки ведуть до старого вікна
         self.box.destroy()
         app = App(self.root, files)
         if folder:
@@ -296,11 +300,19 @@ class App:
         if d := filedialog.askdirectory(title=_("Папка зі сканами")):
             self.add([d])
 
-    def open_scan(self) -> None:
+    def open_scan(self, last: Last | None = None, quick: bool = False) -> None:
+        """last — почати з параметрів цього скану, quick — одразу й сканувати."""
         if self.scan_dialog and self.scan_dialog.win.winfo_exists():
-            self.scan_dialog.win.lift()
-        else:
-            self.scan_dialog = ScanDialog(self.root, self.scanned, self.start_ahead, self.drop_ahead)
+            if self.scan_dialog.busy or not quick:
+                self.scan_dialog.win.lift()
+                return
+            self.scan_dialog.close()
+        self.scan_dialog = ScanDialog(self.root, self.scanned, self.start_ahead, self.drop_ahead, last, quick)
+
+    def offer(self, paths: list[Path], title: str, last: Last | None) -> None:
+        """Вікно «Готово»; після скану воно пропонує й наступний."""
+        again = (lambda quick: self.open_scan(last, quick)) if last else None
+        self.result = result_dialog.ResultDialog(self.root, paths, title, again, last.describe() if last else "")
 
     def start_ahead(self) -> Ahead | None:
         """Сканування починається: сторінки стискатимуться у фоні, щойно надходитимуть."""
@@ -325,15 +337,17 @@ class App:
         params = make_params(self.presets[list(self.presets)[self.preset.current()]])
         return Job(params, ocr=engine, deskew=self.deskew.get())
 
-    def scanned(self, path: Path, squeeze: bool, plan: Plan | None = None) -> None:
+    def scanned(self, path: Path, squeeze: bool, plan: Plan | None = None, last: Last | None = None) -> None:
         if self.ahead and self.ahead.path == path.resolve():
             self.ahead.reviewed(plan)
         self.add([path])
+        if last:
+            self.scans[str(path.resolve())] = last
         if squeeze and not self.worker:
             self.run_or_stop()
         elif result_dialog.enabled():
             # Без стискання файл уже готовий: одразу пропонуємо скопіювати його в лист чи зберегти.
-            result_dialog.ResultDialog(self.root, [path], _("Скан готовий"))
+            self.offer([path], _("Скан готовий"), last)
 
     def pick_out(self) -> None:
         if d := filedialog.askdirectory(title=_("Куди зберігати результати")):
@@ -423,7 +437,7 @@ class App:
         if self.ahead and self.ahead.plan is not None:
             ahead, self.ahead = self.ahead, None
         self.stop.clear()
-        self.finished = []
+        self.finished, self.last_scan = [], None
         self.lock(True)
         self.progress.configure(maximum=len(items), value=0)
         self.worker = threading.Thread(target=self.work, args=(items, job, self.report.get(), ahead), daemon=True)
@@ -496,6 +510,7 @@ class App:
                 item, r = data
                 self.outputs[item] = r.output
                 self.finished.append(r.output)
+                self.last_scan = self.scans.get(item, self.last_scan)
                 self.details[item] = describe(r)
                 self.tree.set(item, "after", format_size(r.size_after))
                 change = format_percent(r.size_before, r.size_after)
@@ -519,13 +534,13 @@ class App:
                 if not self.stop.is_set():
                     self.progress.configure(value=self.progress.cget("maximum"))
                     if self.finished and result_dialog.enabled():
-                        result_dialog.ResultDialog(self.root, self.finished, _("Стискання завершено"))
+                        self.offer(self.finished, _("Стискання завершено"), self.last_scan)
         self.root.after(100, self.poll)
 
     def close(self) -> None:
-        if self.scan_dialog and self.scan_dialog.win.winfo_exists() and self.scan_dialog.busy:
-            self.scan_dialog.win.lift()
-            self.scan_dialog.close()
+        if busy := next((d for d in ScanDialog.opened if d.busy), None):
+            busy.win.lift()
+            busy.close()
             return
         if self.worker:
             if not messagebox.askyesno(_("Стискання триває"), _("Зупинити й закрити програму?")):

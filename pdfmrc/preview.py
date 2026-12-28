@@ -85,6 +85,14 @@ class Pages:
         for n in (indices if step < 0 else reversed(indices)):
             order[n], order[n + step] = order[n + step], order[n]
 
+    def extend(self, rotations: list[int]) -> list[int]:
+        """Нові сторінки в кінці файлу стають останніми. Повертає їхні номери."""
+        new = list(range(len(self.base), len(self.base) + len(rotations)))
+        self.base = self.base + rotations
+        self.order = self.order + new
+        self.turn.update(dict.fromkeys(new, 0))
+        return new
+
     def place(self, items: list[int], position: int) -> None:
         """Ставить вибрані сторінки перед сторінкою, що зараз на місці position."""
         self.order = insert_at(self.order, items, position)
@@ -116,6 +124,17 @@ def save_pages(path: Path, pages: Pages) -> None:
         pages.apply(doc)
         doc.save(tmp, garbage=3)
     os.replace(tmp, path)
+
+
+def append_pages(path: Path, data: bytes) -> list[int]:
+    """Дописує сторінки PDF data в кінець скану через тимчасовий файл. Повертає їхні повороти."""
+    tmp = path.with_name(f".{path.stem}.preview.pdf")
+    with pymupdf.open(path) as doc, pymupdf.open(stream=data, filetype="pdf") as more:
+        doc.insert_pdf(more)
+        doc.save(tmp, garbage=3)
+        rotations = [p.rotation for p in more]
+    os.replace(tmp, path)
+    return rotations
 
 
 class ThumbGrid:
@@ -489,8 +508,11 @@ class PageStrip:
 
 
 class PreviewDialog:
-    def __init__(self, parent, path: Path, on_close: Callable[[Path, list | None], None]):
-        """on_close(файл, план): план — номер у скані й поворот кожної сторінки; None, якщо змін не збережено."""
+    def __init__(self, parent, path: Path, on_close: Callable[[Path, list | None], None], more=None):
+        """on_close(файл, план): план — номер у скані й поворот кожної сторінки; None, якщо змін не збережено.
+
+        more вміє досканувати сторінки (scan_dialog.MorePages); None — кнопок додавання немає."""
+        self.more, self.adding = more, None
         self.plan: list[tuple[int, int]] | None = None
         self.path, self.on_close = path, on_close
         self.doc = pymupdf.open(path)
@@ -528,8 +550,18 @@ class PreviewDialog:
 
         self.status = ttk.Label(box, text="", justify="left")
         self.status.grid(row=2, column=0, sticky="ew", pady=(8, 4))
+        if more:
+            line = ttk.Frame(box)
+            line.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+            self.more_btn = ttk.Button(line, text=_("＋ Додати сторінки"), command=lambda: self.scan_more(True))
+            self.more_btn.pack(side="left", padx=(0, 6))
+            ttk.Button(line, text=_("＋ Додати з іншими параметрами…"), command=lambda: self.scan_more(False)
+                       ).pack(side="left", padx=(0, 10))
+            self.more_hint = ttk.Label(line, foreground="#666")
+            self.more_hint.pack(side="left")
+            self.show_more_hint()
         foot = ttk.Frame(box)
-        foot.grid(row=3, column=0, sticky="ew")
+        foot.grid(row=4, column=0, sticky="ew")
         foot.columnconfigure(0, weight=1)
         ttk.Label(foot, text=_("Перетягніть сторінку мишею, щоб змінити порядок. Ctrl і Shift виділяють кілька, "
                                "Ctrl+A усі."), foreground="#666").grid(row=0, column=0, sticky="w")
@@ -766,6 +798,59 @@ class PreviewDialog:
             self.strip.layout()
         self.update_status()
 
+    # --- досканування
+
+    def show_more_hint(self) -> None:
+        self.more_hint.configure(text=_("Одразу зі сканера: {how}").format(how=self.more.describe()))
+
+    def scan_more(self, quick: bool) -> None:
+        """quick: сканувати одразу, як минулого разу; інакше спершу вибрати параметри."""
+        if self.adding and self.adding.win.winfo_exists():
+            self.adding.win.lift()
+        else:
+            self.adding = self.more.open(self, quick)
+
+    def add_pages(self, data: bytes) -> bool:
+        """Дописує сторінки в кінець скану й виділяє їх, щоб було зручно перетягнути куди треба.
+
+        Файл змінюється одразу, а порядок і видалення, як і раніше, лише після «Зберегти»."""
+        self.doc.close()
+        try:
+            while True:
+                try:
+                    rotations = append_pages(self.path, data)
+                    break
+                except (OSError, RuntimeError, ValueError) as e:
+                    if not messagebox.askretrycancel(_("Помилка"), _("Не вдалося додати сторінки: {e}").format(e=e),
+                                                     parent=self.win):
+                        return False
+        finally:
+            self.doc = pymupdf.open(self.path)
+        new = self.pages.extend(rotations)
+        if self.grid:
+            self.grid.rebuild()
+        if self.strip:
+            self.strip.layout()
+        self.anchor = self.pages.order.index(new[0])
+        self.select(new, show=new[0])
+        self.grid.see(new[0])
+        self.show_more_hint()
+        self.status.configure(text=_("Додано сторінок: {n}. Вони в кінці й виділені: перетягніть їх, куди треба.")
+                              .format(n=len(new)))
+        self.win.focus_set()
+        return True
+
+    def scan_open(self) -> bool:
+        """Поки сканер працює на цей перегляд, закривати його не можна; просто відкрите вікно закриваємо."""
+        if not self.adding or not self.adding.win.winfo_exists():
+            return False
+        if self.adding.busy:
+            self.adding.win.lift()
+            self.status.configure(text=_("Триває сканування. Дочекайтеся його кінця або зупиніть його."))
+            return True
+        self.adding.close()
+        return False
+
     def update_status(self) -> None:
         total = len(self.pages.order)
         text = _("Сторінок: {n}.").format(n=total)
@@ -778,6 +863,8 @@ class PreviewDialog:
 
     def keep(self) -> None:
         """Закриття хрестиком: якщо щось змінено, спитати, чи зберегти."""
+        if self.scan_open():
+            return
         if self.pages.changed:
             answer = messagebox.askyesnocancel(_("Перегляд скану"), _("Зберегти зміни в порядку сторінок?"),
                                                parent=self.win)
@@ -789,6 +876,8 @@ class PreviewDialog:
         self.finish()
 
     def save(self) -> None:
+        if self.scan_open():
+            return
         if self.pages.changed:
             try:
                 self.doc.close()

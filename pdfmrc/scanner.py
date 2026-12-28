@@ -752,6 +752,12 @@ def _single(pdf: pymupdf.Document, index: int) -> bytes:
         return one.tobytes()
 
 
+def split(data: bytes) -> list[bytes]:
+    """Кожна сторінка PDF окремим PDF."""
+    with pymupdf.open(stream=data, filetype="pdf") as pdf:
+        return [_single(pdf, i) for i in range(len(pdf))]
+
+
 @dataclass
 class Config:
     devices: list[Device] = field(default_factory=list)

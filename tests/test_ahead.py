@@ -233,6 +233,98 @@ def test_nothing_in_background_when_not_asked(station):
     assert app.ahead is None
 
 
+def reload_paper(server, sheets):
+    server.left, server.sent, server.asked, server.posted = sheets, 0, 0, False
+
+
+@windows
+@pytest.mark.parametrize("quick", [True, False])
+def test_pages_added_during_review(station, monkeypatch, quick):
+    """Досканована сторінка потрапляє у файл на вибране місце й теж стискається у фоні."""
+    app, dialog, previews, until, server = station()
+    work = app.ahead
+    until(lambda: previews)
+    saved = []
+    monkeypatch.setattr(scan_dialog, "save_config", saved.append)
+    view = previews[0]
+    view.select([1])
+    view.delete()
+    reload_paper(server, 2)
+    view.scan_more(quick)
+    adding = view.adding
+    if not quick:
+        until(lambda: str(adding.run_btn["state"]) == "normal")
+        assert not adding.busy and not server.posted          # спершу параметри
+        adding.choices["dpi"].box.current(adding.choices["dpi"].keys.index(600))
+        adding.run_or_stop()
+    view.save()                                               # сканер ще працює: перегляд не закривається
+    assert view.win.winfo_exists()
+    until(lambda: len(view.pages.base) == 6)
+    assert not adding.win.winfo_exists() and not saved        # запам'ятовані параметри ті самі
+    assert view.selected == [4, 5] and ("600 dpi" in view.more.describe()) is not quick
+    assert len(work.futures) == work.count == 6
+    view.pages.place([5], 1)
+    monkeypatch.setattr(gui, "ProcessPoolExecutor", lambda *a, **k: NoPool())
+    view.save()
+    until(lambda: app.worker is None)
+    assert work.plan == [(0, 0), (5, 0), (2, 0), (3, 0), (4, 0)]
+    (output,) = app.outputs.values()
+    with pymupdf.open(output) as doc:
+        assert len(doc) == 5
+    assert wait_gone(work.folder)
+
+
+@windows
+def test_failed_adding_leaves_the_review_alone(station):
+    app, dialog, previews, until, server = station()
+    work = app.ahead
+    until(lambda: previews)
+    view = previews[0]
+    server.adf = server.after = "ScannerAdfEmpty"
+    view.scan_more(True)
+    adding = view.adding
+    until(lambda: "паперу" in adding.status.cget("text"))
+    assert not adding.busy and adding.win.winfo_exists()      # можна покласти папір або вибрати скло
+    view.save()                                               # заразом закриває й це вікно
+    assert not adding.win.winfo_exists()
+    until(lambda: app.outputs)
+    until(lambda: app.worker is None)
+    with pymupdf.open(next(iter(app.outputs.values()))) as doc:
+        assert len(doc) == 4
+    assert wait_gone(work.folder)
+
+
+@windows
+@pytest.mark.parametrize("squeeze", [True, False])
+def test_next_scan_from_the_done_window(station, monkeypatch, squeeze):
+    monkeypatch.setattr(result_dialog, "enabled", lambda: True)
+    app, dialog, previews, until, server = station(review=False, squeeze=squeeze)
+    until(lambda: app.result)
+    first = app.result
+    reload_paper(server, 1)
+    first.scan_again(False)
+    until(lambda: str(app.scan_dialog.run_btn["state"]) == "normal")
+    assert not first.win.winfo_exists() and not server.posted           # чекає на параметри
+    app.open_scan(app.scans[next(iter(app.scans))], quick=True)         # «Ще один скан» поверх відкритого вікна
+    until(lambda: app.result is not first)
+    assert len(app.tree.get_children()) == 2
+    assert not scan_dialog.ScanDialog.opened
+
+
+def test_done_window_after_plain_files_does_not_offer_scanning(tmp_path):
+    path = tmp_path / "а.pdf"
+    path.write_bytes(b"%PDF")
+    root = new_root()
+    try:
+        texts = []
+        for scan_again in (None, lambda quick: None):
+            win = result_dialog.ResultDialog(root, [path], "Готово", scan_again, "скло").win
+            texts.append({w.cget("text") for w in win.winfo_children()[0].winfo_children() if "text" in w.keys()})
+        assert "Ще один скан" not in texts[0] and "Ще один скан" in texts[1]
+    finally:
+        root.destroy()
+
+
 def test_closing_the_program_cleans_up(scan):
     """Копію скану прибирає потік, якого програма дочекається, навіть коли close() викликав daemon-потік."""
     work = fed(scan, job(), scanned=False)

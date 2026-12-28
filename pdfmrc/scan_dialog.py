@@ -3,19 +3,21 @@
 from __future__ import annotations
 
 import queue
+import tempfile
 import threading
 import tkinter as tk
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
-from .ahead import Ahead
+from .ahead import PREFIX, Ahead
 from .devices import DeviceEditor, FindDialog
 from .i18n import _
 from .preview import PreviewDialog
 from .scanner import (AUTO_TURN, INTENTS, MODES, PAPERS, Config, Device, ScanError, Scanner, ScannerCaps, ScanResult,
-                      ScanSettings, load_config, region, save_config, usual_feed)
+                      ScanSettings, load_config, region, save_config, split, usual_feed)
 
 SOURCES = {"feeder": "Автоподавач (усі аркуші з лотка)", "glass": "Скло (один аркуш)"}
 SIDES = {"1": "Одна сторона", "2": "Обидві сторони", "2flip": "Обидві сторони, зворот перевернутий"}
@@ -31,6 +33,22 @@ def free_path(folder: Path, stem: str) -> Path:
     while path.exists():
         path, n = folder / f"{stem} ({n}).pdf", n + 1
     return path
+
+
+@dataclass
+class Last:
+    """Чим і як щойно сканували: щоб повторити, не під'єднуючись і не вибираючи параметри знову."""
+    device: Device
+    settings: ScanSettings
+    scanner: Scanner
+    caps: ScannerCaps
+
+    def describe(self) -> str:
+        s = self.settings
+        parts = [_("скло") if s.source == "glass" else _("автоподавач")]
+        if s.source != "glass":
+            parts.append(_("обидві сторони") if s.duplex else _("одна сторона"))
+        return ", ".join(parts + [_(MODES.get(s.mode, s.mode)).lower(), f"{s.dpi} dpi", s.paper])
 
 
 class Choice:
@@ -56,11 +74,38 @@ class Choice:
         self.box.configure(state="readonly" if on and self.keys else "disabled")
 
 
+class MorePages:
+    """Досканування сторінок у скан, який саме переглядають."""
+
+    def __init__(self, last: Last, ahead: Ahead | None):
+        self.last, self.ahead = last, ahead
+
+    def describe(self) -> str:
+        return self.last.describe()
+
+    def open(self, preview: PreviewDialog, quick: bool) -> "ScanDialog":
+        def done(data: bytes, last: Last) -> None:
+            self.last = last            # наступне швидке додавання повторить саме ці параметри
+            if preview.win.winfo_exists() and preview.add_pages(data) and self.ahead:
+                for page in split(data):
+                    self.ahead.add(page)
+                self.ahead.scanned(preview.path, len(preview.pages.base))
+
+        return ScanDialog(preview.win, last=self.last, quick=quick, on_pages=done)
+
+
 class ScanDialog:
-    def __init__(self, parent: tk.Tk, on_done: Callable[[Path, bool, list | None], None],
-                 start_ahead: Callable[[], Ahead | None] = lambda: None, drop_ahead: Callable[[], None] = lambda: None):
-        """on_done(файл, чи стискати, план перегляду). start_ahead дає, чим стискати сторінки під час сканування
-        (None — потім, разом), drop_ahead відмовляється від зробленого."""
+    opened: list["ScanDialog"] = []         # зокрема вікна досканування, про які головне вікно інакше не знає
+
+    def __init__(self, parent, on_done: Callable[[Path, bool, list | None, Last], None] | None = None,
+                 start_ahead: Callable[[], Ahead | None] = lambda: None, drop_ahead: Callable[[], None] = lambda: None,
+                 last: Last | None = None, quick: bool = False,
+                 on_pages: Callable[[bytes, Last], None] | None = None):
+        """on_done(файл, чи стискати, план перегляду, чим сканували). start_ahead дає, чим стискати сторінки під час
+        сканування (None — потім, разом), drop_ahead відмовляється від зробленого.
+
+        last — апарат і параметри попереднього скану, quick — одразу почати з ними. З on_pages вікно досканує
+        сторінки до наявного скану: віддає їх як PDF, а назви, папки й запам'ятованих параметрів не чіпає."""
         self.on_done, self.start_ahead, self.drop_ahead = on_done, start_ahead, drop_ahead
         self.ahead: Ahead | None = None
         self.events: queue.Queue = queue.Queue()
@@ -68,19 +113,27 @@ class ScanDialog:
         self.caps: ScannerCaps | None = None
         self.scanner: Scanner | None = None
         self.busy = False
+        self.on_pages = on_pages
         self.config: Config = load_config()
+        self.main_device = self.config.current
+        if last and any(d.host == last.device.host for d in self.config.devices):
+            self.config.current = last.device.host
+        else:
+            last, quick = None, False       # апарат відтоді прибрали зі списку
+        self.known, self.quick, self.used = last, quick, last
         window = self.config.window
         device = self.config.device()
-        self.saved = self.config.settings_for(device.host) if device else ScanSettings()
+        self.saved = (replace(last.settings) if last else
+                      self.config.settings_for(device.host) if device else ScanSettings())
         # Подача й поворот, вибрані востаннє для кожного розміру паперу.
         self.feeds = {k: tuple(v) for k, v in window.get("feeds", {}).items() if k in PAPERS and len(v) == 2}
-        if not device or device.host not in self.config.settings:
+        if not last and (not device or device.host not in self.config.settings):
             self.saved.landscape, self.saved.rotate = usual_feed(self.saved.paper)
         folder = Path(window.get("folder", ""))
         self.folder = folder if window.get("folder") and folder.is_dir() else Path.home() / "Documents"
 
         win = self.win = tk.Toplevel(parent)
-        win.title(_("Сканувати"))
+        win.title(_("Додати сторінки до скану") if on_pages else _("Сканувати"))
         win.resizable(False, False)
         win.transient(parent)
         win.protocol("WM_DELETE_WINDOW", self.close)
@@ -139,6 +192,11 @@ class ScanDialog:
                                            variable=self.preview)
         self.preview_box.grid(row=15, column=0, columnspan=2, sticky="w", pady=3)
 
+        if on_pages:
+            for w in box.grid_slaves():
+                if 12 <= int(w.grid_info()["row"]) <= 15:
+                    w.grid_remove()
+
         self.status = ttk.Label(box, text="", wraplength=430, justify="left")
         self.status.grid(row=16, column=0, columnspan=2, sticky="ew", pady=(8, 4))
         foot = ttk.Frame(box)
@@ -149,12 +207,18 @@ class ScanDialog:
         self.run_btn = ttk.Button(foot, text=_("Сканувати"), command=self.run_or_stop, state="disabled")
         self.run_btn.grid(row=0, column=1)
 
+        ScanDialog.opened.append(self)
+        win.bind("<Destroy>", self.forget)
         self.poll()
         self.fill_devices()
         if device:
             self.connect()
         else:
             self.say(_("Додайте сканер: знайдіть його в мережі або введіть адресу вручну."))
+
+    def forget(self, event) -> None:
+        if event.widget is self.win and self in ScanDialog.opened:
+            ScanDialog.opened.remove(self)
 
     # --- апарати
 
@@ -176,7 +240,8 @@ class ScanDialog:
 
     def remember(self) -> None:
         try:
-            save_config(self.config)
+            # Досканування іншим апаратом не змінює того, яким сканують зазвичай.
+            save_config(replace(self.config, current=self.main_device) if self.on_pages else self.config)
         except OSError:
             pass
 
@@ -269,8 +334,15 @@ class ScanDialog:
         self.caps = None
         self.run_btn.configure(state="disabled")
         self.say(_("Під'єднуюся до {name}…").format(name=device.label))
+        known, self.known = self.known, None
 
         def work():
+            if known and known.device == device:
+                try:
+                    self.events.put(("ready", device, known.scanner, known.caps, known.scanner.status()[1]))
+                    return
+                except Exception:       # noqa: BLE001 — зв'язок застарів: під'єднаємося наново
+                    pass
             try:
                 scanner = Scanner(device)
                 self.events.put(("ready", device, scanner, scanner.capabilities(), scanner.status()[1]))
@@ -392,23 +464,31 @@ class ScanDialog:
             return
         settings, output = self.settings(), free_path(self.folder, stem)
         self.feeds[settings.paper] = (settings.landscape, settings.rotate)
-        self.config.settings[self.config.current] = settings
-        self.config.window.update({"folder": str(self.folder), "squeeze": self.squeeze.get(), "feeds": self.feeds,
-                                   "preview": self.preview.get()})
-        self.remember()     # незбережені налаштування не привід не сканувати
+        if not self.on_pages:
+            self.config.settings[self.config.current] = settings
+            self.config.window.update({"folder": str(self.folder), "squeeze": self.squeeze.get(), "feeds": self.feeds,
+                                       "preview": self.preview.get()})
+            self.remember()     # незбережені налаштування не привід не сканувати
         self.saved = settings
+        self.used = Last(self.device(), replace(settings), self.scanner, self.caps)
         self.stop.clear()
         self.lock(True)
         self.run_btn.configure(text=_("Зупинити"), state="normal")
         self.say(_("Запускаю сканування…"))
-        ahead = self.ahead = self.start_ahead() if self.squeeze.get() else None
+        ahead = self.ahead = self.start_ahead() if self.squeeze.get() and not self.on_pages else None
+
+        def scan(path: Path) -> ScanResult:
+            return self.scanner.scan(settings, self.caps, path, lambda n: self.events.put(("page", n)), self.stop,
+                                     ahead.add if ahead else None)
 
         def work():
             try:
-                result = self.scanner.scan(settings, self.caps, output,
-                                           lambda n: self.events.put(("page", n)), self.stop,
-                                           ahead.add if ahead else None)
-                self.events.put(("done", result))
+                if self.on_pages:
+                    with tempfile.TemporaryDirectory(prefix=PREFIX, ignore_cleanup_errors=True) as folder:
+                        result = scan(Path(folder) / "more.pdf")
+                        self.events.put(("more", result, result.path.read_bytes()))
+                else:
+                    self.events.put(("done", scan(output)))
             except ScanError as e:
                 self.events.put(("failed", str(e)))
             except Exception as e:
@@ -435,9 +515,14 @@ class ScanDialog:
                     self.fill_devices()
                 paper = {"ScannerAdfLoaded": _("У лотку автоподавача є папір."),
                          "ScannerAdfEmpty": _("Лоток автоподавача порожній.")}.get(adf, "")
+                quick, self.quick = self.quick, False
                 if str(self.run_btn["state"]) == "normal":
+                    if quick:
+                        self.run_or_stop()
+                        continue
                     self.say(_("{model} готовий.").format(model=caps.model) + (" " + paper if paper else ""))
             elif kind == "offline":
+                self.quick = False
                 self.lock(False)
                 self.run_btn.configure(state="disabled")
                 self.say(data[0][0].upper() + data[0][1:])
@@ -448,6 +533,8 @@ class ScanDialog:
                 self.lock(False)
                 self.run_btn.configure(text=_("Сканувати"), state="normal")
                 self.say(data[0][0].upper() + data[0][1:])
+            elif kind == "more" and self.finish_more(*data):
+                return
             elif kind == "done" and self.finish(data[0]):
                 return
         self.win.after(100, self.poll)
@@ -459,21 +546,34 @@ class ScanDialog:
         """
         self.lock(False)
         self.run_btn.configure(text=_("Сканувати"), state="normal")
-        squeeze, on_done = self.squeeze.get() and not result.warning, self.on_done
+        squeeze, on_done, used = self.squeeze.get() and not result.warning, self.on_done, self.used
+        ahead = self.ahead if squeeze else None
         if not squeeze:
             self.give_up_ahead()
         elif self.ahead:
             self.ahead.scanned(result.path, result.pages)
             self.ahead = None               # далі ним розпоряджається головне вікно
         if self.preview.get():
-            PreviewDialog(self.win.master, result.path, lambda path, plan: on_done(path, squeeze, plan))
+            PreviewDialog(self.win.master, result.path, lambda path, plan: on_done(path, squeeze, plan, used),
+                          MorePages(used, ahead))
         else:
-            on_done(result.path, squeeze, None)
+            on_done(result.path, squeeze, None, used)
         if result.warning:
             self.say(f"{result.path.name}: {result.warning}")
             return False
         self.win.destroy()
         return True
+
+    def finish_more(self, result: ScanResult, data: bytes) -> bool:
+        """Віддає дозаскановані сторінки перегляду. Після попередження вікно лишається, щоб його прочитали."""
+        self.lock(False)
+        self.run_btn.configure(text=_("Сканувати"), state="normal")
+        if not result.warning:
+            self.win.destroy()
+        self.on_pages(data, self.used)
+        if result.warning:
+            self.say(result.warning[0].upper() + result.warning[1:])
+        return not result.warning
 
     def give_up_ahead(self) -> None:
         if self.ahead:
