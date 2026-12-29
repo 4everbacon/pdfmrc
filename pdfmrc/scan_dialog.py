@@ -174,7 +174,8 @@ class ScanDialog:
         ttk.Separator(box).grid(row=11, column=0, columnspan=2, sticky="ew", pady=10)
         ttk.Label(box, text=_("Назва файлу")).grid(row=12, column=0, sticky="w", padx=(0, 10), pady=3)
         self.name = ttk.Entry(box)
-        self.name.insert(0, datetime.now().strftime(_("Скан") + " %Y-%m-%d %H-%M"))
+        # Слово окремо від шаблону: до Python 3.13 strftime не приймає кирилиці, якщо мова Windows не кирилична.
+        self.name.insert(0, _("Скан") + datetime.now().strftime(" %Y-%m-%d %H-%M"))
         self.name.grid(row=12, column=1, sticky="ew", pady=3)
         ttk.Label(box, text=_("Папка")).grid(row=13, column=0, sticky="w", padx=(0, 10), pady=3)
         line = ttk.Frame(box)
