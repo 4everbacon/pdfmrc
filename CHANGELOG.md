@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 — 2026-12-29
 
 ### Added
 - **Add pages** in the review window scans more pages into the same document, right away with the settings used last
@@ -17,6 +17,7 @@
 ### Fixed
 - Grey table rows printed as an uneven halftone keep their fill under bold text, and the halftone no longer turns into
   black specks around the letters.
+- The scan window opens on Python 3.11 when the Windows language does not use Cyrillic.
 
 ## 0.5.0 — 2026-12-15
 
